@@ -2,11 +2,9 @@
 (() => {
 "use strict";
 
-/* ===== Réglages (le CLIENT_ID est fourni à la mise en ligne) ===== */
+/* ===== Réglages ===== */
 const CONFIG = {
-  CLIENT_ID: "666589011481-lmckcdvh35ung8lvbsagrgbm3je65u40.apps.googleusercontent.com",                       // identifiant OAuth Google (application Web)
-  FOLDER: "Mes notes",                 // dossier créé dans le Drive
-  SCOPE: "https://www.googleapis.com/auth/drive.file",
+  API: "https://script.google.com/macros/s/AKfycbzrB_JQ27da6ES1OQoHV2QE9y8z_yZGOoGBOj4rSZkn8-cd8Vz3sGVLeNB4F-zo2jqx/exec",   // relais Apps Script (compte emc.castaing) ; la clé arrive par le lien d'installation
 };
 
 const $ = s => document.querySelector(s);
@@ -314,105 +312,72 @@ $("#fileIn").addEventListener("change", async e => {
   renderSide(); renderMain(); setStatus(); scheduleSync();
 });
 
-/* ===== Synchronisation Google Drive ===== */
-let syncErrMsg = "", token = null, tokenExp = 0, folderId = null, syncing = false, syncT = null, lastSync = 0, syncErr = "";
-try{ const t = JSON.parse(localStorage.getItem("mn.tok")||"null"); if(t && t.exp > Date.now()+60e3){ token=t.tok; tokenExp=t.exp; } }catch(_){}
-const linked = () => !!localStorage.getItem("mn.linked");
-const haveToken = () => token && tokenExp > Date.now() + 60e3;
-function authUrl(prompt){
-  const p = new URLSearchParams({client_id:CONFIG.CLIENT_ID, redirect_uri:location.origin+location.pathname, response_type:"token", scope:CONFIG.SCOPE, include_granted_scopes:"true", state:"mn"});
-  if(prompt) p.set("prompt", prompt); const hint = localStorage.getItem("mn.hint") || "emc.castaing@gmail.com"; if(hint) p.set("login_hint", hint);
-  return "https://accounts.google.com/o/oauth2/v2/auth?" + p;
-}
-function connectDrive(silent){ if(!CONFIG.CLIENT_ID){ toast("La synchro Drive n'est pas encore réglée"); return; } commit(); location.href = authUrl(silent ? "none" : "consent"); }
-// retour de Google : le jeton est dans l'adresse
-(function readRedirect(){
-  if(!location.hash.includes("access_token") && !location.hash.includes("error=")) return;
-  const h = new URLSearchParams(location.hash.slice(1)); history.replaceState(null, "", location.pathname);
-  if(h.get("access_token")){ token=h.get("access_token"); tokenExp=Date.now()+(+h.get("expires_in")||3600)*1000;
-    try{ localStorage.setItem("mn.tok", JSON.stringify({tok:token, exp:tokenExp})); localStorage.setItem("mn.linked","1"); }catch(_){} }
-  else if(h.get("error")){ syncErr = "reconnect"; syncErrMsg = "Google : " + h.get("error"); }
+/* ===== Synchronisation Google Drive (via le relais Apps Script : jamais de reconnexion) ===== */
+let syncErrMsg = "", syncing = false, syncT = null, lastSync = 0, syncErr = "";
+(function readKey(){                       // lien d'installation : …/notes/#cle=XXXX (une fois par appareil)
+  const m = location.hash.match(/cle=([\w-]+)/);
+  if(m){ try{ localStorage.setItem("mn.key", m[1]); }catch(_){} history.replaceState(null, "", location.pathname); }
 })();
-async function api(path, opt={}){
-  const r = await fetch(path.startsWith("http") ? path : "https://www.googleapis.com/" + path, {...opt, headers:{...(opt.headers||{}), Authorization:"Bearer "+token}});
-  if(r.status===401){ token=null; tokenExp=0; throw new Error("auth"); }
+const relayKey = () => localStorage.getItem("mn.key") || "";
+const linked = () => !!(CONFIG.API && relayKey());
+async function call(op, data={}){
+  const r = await fetch(CONFIG.API, {method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({...data, op, key:relayKey()})});
   if(!r.ok) throw new Error("http "+r.status);
-  return r;
-}
-const q = s => encodeURIComponent(s);
-async function ensureFolder(){
-  if(folderId) return folderId;
-  folderId = await kvGet("folderId");
-  if(folderId){ try{ const r = await (await api(`drive/v3/files/${folderId}?fields=id,trashed`)).json(); if(!r.trashed) return folderId; }catch(e){ if(e.message==="auth") throw e; } }
-  const r = await (await api(`drive/v3/files?q=${q("appProperties has { key='mnroot' and value='1' } and trashed=false")}&fields=files(id)`)).json();
-  if(r.files && r.files.length) folderId = r.files[0].id;
-  else folderId = (await (await api("drive/v3/files?fields=id", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name:CONFIG.FOLDER, mimeType:"application/vnd.google-apps.folder", appProperties:{mnroot:"1"}})})).json()).id;
-  await kvSet("folderId", folderId); return folderId;
+  const j = await r.json();
+  if(j.error) throw new Error(j.error);
+  return j;
 }
 const safeName = t => (t||"Sans titre").replace(/[\/\\:*?"<>|]/g," ").replace(/\s+/g," ").trim().slice(0,100) || "Sans titre";
 const fileName = n => n.kind==="codes" ? "Codes.md" : n.kind==="todo" ? "À faire.md" : safeName(n.title) + ".md";
-async function upload(n){
-  const meta = {name:fileName(n), mimeType:"text/markdown", appProperties:{mnid:n.id, kind:n.kind, pinned:n.pinned?"1":"0", created:String(n.created||0)}};
-  const content = n.kind==="note" ? fullText(n) : (n.body||"");
-  if(!n.driveId) meta.parents = [folderId];
-  const bd = "mnb" + Math.random().toString(36).slice(2);
-  const body = `--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: text/markdown; charset=UTF-8\r\n\r\n${content}\r\n--${bd}--`;
-  const url = n.driveId ? `https://www.googleapis.com/upload/drive/v3/files/${n.driveId}?uploadType=multipart&fields=id,modifiedTime` : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime`;
-  return (await api(url, {method: n.driveId?"PATCH":"POST", headers:{"Content-Type":`multipart/related; boundary=${bd}`}, body})).json();
-}
-function fromDrive(f, text){
-  const ap = f.appProperties||{}, kind = ap.kind || (f.name==="Codes.md"?"codes":f.name==="À faire.md"?"todo":"note");
-  const n = {id: ap.mnid || uid("n"), kind, pinned: ap.pinned==="1", created: +ap.created || Date.parse(f.modifiedTime), updated: Date.parse(f.modifiedTime), driveId:f.id, driveMod:f.modifiedTime, dirty:false};
+const toItem = n => ({id:n.driveId||null, name:fileName(n), content: n.kind==="note" ? fullText(n) : (n.body||""), properties:{mnid:n.id, kind:n.kind, pinned:n.pinned?"1":"0", created:String(n.created||0)}});
+function fromDrive(f){
+  const pr = f.properties||{}, text = f.content||"";
+  const kind = pr.kind || (f.name==="Codes.md"?"codes":f.name==="À faire.md"?"todo":"note");
+  const n = {id: pr.mnid || uid("n"), kind, pinned: pr.pinned==="1", created: +pr.created || Date.parse(f.modifiedTime), updated: Date.parse(f.modifiedTime), driveId:f.id, driveMod:f.modifiedTime, dirty:false};
   if(kind==="note"){ const i=text.indexOf("\n"); n.title=(i<0?text:text.slice(0,i)).trim().replace(/^#+\s*/,"") || f.name.replace(/\.md$/,""); n.body=i<0?"":text.slice(i+1); }
   else { n.title = kind==="codes"?"Codes":"À faire"; n.body = text; }
   return n;
 }
 /* L'archive Evernote : un seul fichier sur le Drive, chargé une fois par appareil */
-async function syncArchive(f){
+async function syncArchive(remote){
   const mod = await kvGet("archMod");
-  if(f && mod !== "local" && mod === f.modifiedTime) return;                 // déjà à jour
-  if(f && mod !== "local"){                                                   // nouvelle version sur le Drive : on la prend
+  if(remote && mod !== "local" && mod === remote.modifiedTime) return;
+  if(remote && mod !== "local"){
     status("Réception de l'archive Evernote…", "off");
-    const a = await (await api(`drive/v3/files/${f.id}?alt=media`)).json();
-    if(Array.isArray(a)){ await kvSet("archive", a); await kvSet("archMod", f.modifiedTime); S.archive = null; S.archCount = a.length; renderSide(); if(S.main.kind==="archive") renderMain(); }
+    const r = await call("archive-get"); let a = null; try{ a = JSON.parse(r.content||"null"); }catch(_){}
+    if(Array.isArray(a)){ await kvSet("archive", a); await kvSet("archMod", r.modifiedTime); S.archive = null; S.archCount = a.length; renderSide(); if(S.main.kind==="archive") renderMain(); }
     return;
   }
   const a = (await kvGet("archive")) || [];
-  if(!a.length) return;                                                      // rien à envoyer
-  if(!f && mod && mod !== "local") return;                                    // supprimée du Drive : on n'y touche pas
+  if(!a.length || (!remote && mod && mod !== "local")) return;
   status("Envoi de l'archive Evernote…", "off");
-  const meta = {name:"Archive Evernote.json", mimeType:"application/json", appProperties:{kind:"archive"}};
-  if(!f) meta.parents = [folderId];
-  const init = await api(`https://www.googleapis.com/upload/drive/v3/files${f?"/"+f.id:""}?uploadType=resumable&fields=id,modifiedTime`, {method: f?"PATCH":"POST", headers:{"Content-Type":"application/json; charset=UTF-8", "X-Upload-Content-Type":"application/json"}, body: JSON.stringify(f ? {} : meta)});
-  const loc = init.headers.get("Location");
-  const r = await (await fetch(loc, {method:"PUT", headers:{"Content-Type":"application/json"}, body: JSON.stringify(a)})).json();
-  if(r && r.modifiedTime) await kvSet("archMod", r.modifiedTime);
+  const r = await call("archive-put", {content: JSON.stringify(a)});
+  if(r.modifiedTime) await kvSet("archMod", r.modifiedTime);
 }
 async function sync(){
-  if(syncing || !navigator.onLine || !CONFIG.CLIENT_ID || !linked()) { setStatus(); return; }
-  if(!haveToken()){ setStatus(); return; }
+  if(syncing || !navigator.onLine || !linked()){ setStatus(); return; }
   syncing = true; setStatus();
   try{
-    await ensureFolder();
+    // une fois : renvoyer toutes les notes pour que le relais connaisse leurs réglages (épinglée, type…)
+    if(!(await kvGet("relay1"))){ Object.values(S.notes).forEach(n => { if(n.driveId && !n.deleted) n.dirty = true; }); await kvSet("relay1", 1); }
     // 1. ce qui a changé dans le Drive
-    let files=[], pt="";
-    do{ const r = await (await api(`drive/v3/files?q=${q(`'${folderId}' in parents and trashed=false`)}&fields=nextPageToken,files(id,name,modifiedTime,appProperties)&pageSize=1000${pt?"&pageToken="+pt:""}`)).json(); files=files.concat(r.files||[]); pt=r.nextPageToken; } while(pt);
+    const known = {}; Object.values(S.notes).forEach(n => { if(n.driveId && n.driveMod) known[n.driveId] = n.driveMod; });
+    const res = await call("pull", {known});
+    const ids = new Set(res.ids||[]);
     const byDrive = {}; Object.values(S.notes).forEach(n => { if(n.driveId) byDrive[n.driveId]=n; });
-    const seen = new Set(), changed = [];
-    let archFile = null;
-    for(const f of files){
-      seen.add(f.id);
-      if((f.appProperties||{}).kind==="archive"){ archFile = f; continue; }
-      let local = byDrive[f.id] || (f.appProperties && S.notes[f.appProperties.mnid]);
-      if(!local && (f.appProperties||{}).kind && f.appProperties.kind!=="note") local = live().find(n=>n.kind===f.appProperties.kind && !n.driveId);
+    const changed = [];
+    for(const f of (res.files||[])){
+      const pr = f.properties||{};
+      let local = byDrive[f.id] || (pr.mnid && S.notes[pr.mnid]);
+      const kind = pr.kind || (f.name==="Codes.md"?"codes":f.name==="À faire.md"?"todo":"note");
+      if(!local && kind!=="note") local = live().find(n=>n.kind===kind && !n.driveId);
       if(local && local.driveMod === f.modifiedTime) continue;
-      if(files.length>5) status(`Réception des notes… ${seen.size}/${files.length}`, "off");
-      const text = await (await api(`drive/v3/files/${f.id}?alt=media`)).text();
-      const remote = fromDrive(f, text);
+      const remote = fromDrive(f);
+      if(local && !pr.kind){ remote.pinned = !!local.pinned; remote.created = local.created || remote.created; }
       if(local && local.dirty){
-        if(local.deleted) continue;                              // supprimée ici : la suppression gagne
-        if(fullText(local)===fullText(remote)){ local.driveId=f.id; local.driveMod=f.modifiedTime; changed.push(local); continue; }
-        const copy = {...remote, id:uid("n"), driveId:null, driveMod:null, kind:"note", title:(remote.title||"Note")+" (version du Drive)", dirty:true}; // conflit : on garde les deux
+        if(local.deleted) continue;
+        if(fullText(local)===fullText(remote) || (local.kind!=="note" && local.body===remote.body)){ local.driveId=f.id; local.driveMod=f.modifiedTime; changed.push(local); continue; }
+        const copy = {...remote, id:uid("n"), driveId:null, driveMod:null, kind:"note", title:(remote.title||"Note")+" (version du Drive)", dirty:true};
         if(remote.kind!=="note") copy.body = remote.body;
         S.notes[copy.id]=copy; changed.push(copy);
         local.driveId=f.id; local.driveMod=f.modifiedTime; changed.push(local); continue;
@@ -421,22 +386,24 @@ async function sync(){
       S.notes[remote.id] = remote; changed.push(remote);
     }
     // supprimées dans le Drive
-    for(const n of Object.values(S.notes)) if(n.driveId && !seen.has(n.driveId) && !n.dirty){ delete S.notes[n.id]; dbDel(n.id); }
-    if(changed.length) await dbPutMany(changed.map(n=>{ const c={...n}; delete c._new; return c; }));
-    // 2. envoyer ce qui a changé ici
+    for(const n of Object.values(S.notes)) if(n.driveId && !ids.has(n.driveId) && !n.dirty){ delete S.notes[n.id]; dbDel(n.id); changed.push(null); }
+    const keep = changed.filter(Boolean);
+    if(keep.length) await dbPutMany(keep.map(n=>{ const c={...n}; delete c._new; return c; }));
+    // 2. envoyer ce qui a changé ici (par paquets)
     const out = Object.values(S.notes).filter(n => n.dirty && !n._new);
-    let i=0;
-    for(const n of out){
-      i++; if(out.length>5) status(`Envoi vers le Drive… ${i}/${out.length}`, "off");
-      if(n.deleted){ if(n.driveId){ try{ await api(`drive/v3/files/${n.driveId}`, {method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({trashed:true})}); }catch(e){ if(e.message==="auth") throw e; } } delete S.notes[n.id]; await dbDel(n.id); continue; }
-      const r = await upload(n); n.driveId=r.id; n.driveMod=r.modifiedTime; n.dirty=false; await dbPut(n);
-      if(out.length>20) await sleep(60);
+    for(let i=0; i<out.length; i+=25){
+      const part = out.slice(i, i+25);
+      if(out.length>25) status(`Envoi vers le Drive… ${i}/${out.length}`, "off");
+      const r = await call("push", {items: part.map(n => n.deleted ? {trash:true, id:n.driveId} : toItem(n))});
+      for(let j=0; j<part.length; j++){ const n = part[j], x = (r.results||[])[j]; if(!x || !x.ok) continue;
+        if(n.deleted){ delete S.notes[n.id]; await dbDel(n.id); }
+        else { n.driveId = x.id; n.driveMod = x.modifiedTime; n.dirty = false; const c={...n}; delete c._new; await dbPut(c); } }
     }
-    await syncArchive(archFile);
-    lastSync = Date.now(); syncErr = "";
+    await syncArchive(res.archive);
+    lastSync = Date.now(); syncErr = ""; syncErrMsg = "";
     if(changed.length && S.main.kind==="welcome"){ newNote(); renderSide(); if(innerWidth<=520) setPane("list"); }
     else if(changed.length){ renderSide(); if(!(S.main.kind==="note"&&dirty)) { const cur=S.notes[S.main.id]; if(S.main.kind!=="note" || (cur && !cur._new && document.activeElement?.id!=="text")) renderMain(); } }
-  }catch(e){ syncErr = e.message==="auth" ? "reconnect" : "net"; syncErrMsg = e.message; }
+  }catch(e){ syncErr = e.message==="key" ? "key" : "net"; syncErrMsg = e.message; }
   syncing = false; setStatus();
 }
 function scheduleSync(){ clearTimeout(syncT); syncT = setTimeout(sync, 3000); setStatus(); }
@@ -450,12 +417,11 @@ function status(txt, cls){ $("#dot").className = "dot " + (cls||""); $("#status"
 function setStatus(){
   const pending = Object.values(S.notes).filter(n => n.dirty && !n._new).length, b = $("#syncBtn");
   b.hidden = true;
-  if(!CONFIG.CLIENT_ID){ status("Sur cet appareil", "local"); return; }
-  if(!linked()){ status("Sur cet appareil", "local"); b.hidden=false; b.textContent="Relier au Drive"; b.onclick=()=>connectDrive(false); return; }
-  if(!navigator.onLine){ status("Hors ligne" + (pending?` · ${pending} à envoyer`:""), "off"); return; }
-  if(syncErr==="reconnect" || !haveToken()){ status(pending?`${pending} à envoyer`:"Drive en pause", "off"); b.hidden=false; b.textContent="Synchroniser"; b.onclick=()=>connectDrive(true); return; }
+  if(!linked()){ status("Sur cet appareil", "local"); return; }
+  if(!navigator.onLine){ status("Hors ligne" + (pending?` · ${pending} à envoyer`:"") , "off"); return; }
   if(syncing){ status("Synchronisation…", "off"); return; }
-  if(syncErr==="net"){ status("Drive injoignable" + (pending?` · ${pending} à envoyer`:""), "off"); return; }
+  if(syncErr==="key"){ status("Clé du Drive refusée", "off"); return; }
+  if(syncErr==="net"){ status("Drive injoignable" + (pending?` · ${pending} à envoyer`:""), "off"); b.hidden=false; b.textContent="Réessayer"; b.onclick=()=>sync(); return; }
   status(pending ? `${pending} à envoyer` : "À jour", pending ? "off" : "");
 }
 
@@ -472,16 +438,14 @@ function toast(t, action, fn, ms){ const el=$("#toast"); el.textContent=t;
     S.main = {kind:"welcome"};
     $("#bar").innerHTML = `${backBtn}<span class="when"></span>`;
     $("#page").innerHTML = `<h2>Bienvenue</h2><div class="hint">Ton carnet est vide sur cet appareil.<br><br>
-      ${CONFIG.CLIENT_ID ? `<button class="pill primary" id="wDrive">Relier au Google Drive</button> pour retrouver tes notes.<br><br>` : ""}
+      ${linked() ? `Tes notes arrivent du Drive…<br><br>` : `Ouvre le lien d'installation envoyé par Claude pour retrouver tes notes.<br><br>`}
       Ou <button class="pill" data-act="import">Importer le fichier de notes</button> préparé par Claude.<br><br>
       <button class="pill" id="wNew">Commencer une note</button><br><br><span id="wStatus"></span></div>`;
-    const wd=$("#wDrive"); if(wd) wd.onclick=()=>connectDrive(false);
     $("#wNew").onclick=()=>newNote(); setStatus();
   }
-  if(linked() && navigator.onLine && CONFIG.CLIENT_ID){
-    if(haveToken()) syncSoon(300);
-    else if(!sessionStorage.getItem("mn.tried")){ sessionStorage.setItem("mn.tried","1"); connectDrive(true); }  // reconnexion silencieuse, une fois par session
-  }
+  try{ navigator.storage?.persist?.(); }catch(_){}            // demander au navigateur de ne jamais effacer les notes
+  if(linked() && navigator.onLine) syncSoon(300);
+  addEventListener("visibilitychange", () => { if(document.visibilityState==="visible") syncSoon(300); });
   if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
 })();
 })();
