@@ -417,7 +417,9 @@ function status(txt, cls){ $("#dot").className = "dot " + (cls||""); $("#status"
 function setStatus(){
   const pending = Object.values(S.notes).filter(n => n.dirty && !n._new).length, b = $("#syncBtn");
   b.hidden = true;
-  if(!linked()){ status("Sur cet appareil", "local"); return; }
+  if(!linked()){ status("Sur cet appareil", "local"); b.hidden=false; b.textContent="Relier au Drive"; b.onclick=()=>{
+    const v = (prompt("Colle ici le lien ou la clé « Mes notes » envoyés par Claude") || "").trim(); const m = v.match(/cle=([\w-]+)/) || v.match(/^([\w-]{20,})$/);
+    if(m){ try{ localStorage.setItem("mn.key", m[1]); }catch(_){} setStatus(); syncSoon(100); } else if(v) toast("Clé non reconnue"); }; return; }
   if(!navigator.onLine){ status("Hors ligne" + (pending?` · ${pending} à envoyer`:"") , "off"); return; }
   if(syncing){ status("Synchronisation…", "off"); return; }
   if(syncErr==="key"){ status("Clé du Drive refusée", "off"); return; }
@@ -438,7 +440,7 @@ function toast(t, action, fn, ms){ const el=$("#toast"); el.textContent=t;
     S.main = {kind:"welcome"};
     $("#bar").innerHTML = `${backBtn}<span class="when"></span>`;
     $("#page").innerHTML = `<h2>Bienvenue</h2><div class="hint">Ton carnet est vide sur cet appareil.<br><br>
-      ${linked() ? `Tes notes arrivent du Drive…<br><br>` : `Ouvre le lien d'installation envoyé par Claude pour retrouver tes notes.<br><br>`}
+      ${linked() ? `Tes notes arrivent du Drive…<br><br>` : `Touche « Relier au Drive » en bas et colle la clé envoyée par Claude pour retrouver tes notes.<br><br>`}
       Ou <button class="pill" data-act="import">Importer le fichier de notes</button> préparé par Claude.<br><br>
       <button class="pill" id="wNew">Commencer une note</button><br><br><span id="wStatus"></span></div>`;
     $("#wNew").onclick=()=>newNote(); setStatus();
