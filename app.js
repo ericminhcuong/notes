@@ -34,7 +34,7 @@ const live = () => Object.values(S.notes).filter(n => !n.deleted);
 const plainNotes = () => live().filter(n => n.kind === "note" && !n._new);
 function special(kind, title){
   let n = live().find(x => x.kind === kind);
-  if(!n){ n = {id:kind, kind, title, body:"", pinned:false, created:Date.now(), updated:Date.now(), dirty:true}; S.notes[n.id] = n; dbPut(n); }
+  if(!n){ n = {id:kind, kind, title, body:"", pinned:false, created:Date.now(), updated:Date.now(), dirty:false}; S.notes[n.id] = n; dbPut(n); }
   return n;
 }
 async function save(n){ n.dirty = true; S.notes[n.id] = n; const c = {...n}; delete c._new; await dbPut(c); scheduleSync(); }
@@ -374,6 +374,8 @@ async function sync(){
       if(local && local.driveMod === f.modifiedTime) continue;
       const remote = fromDrive(f);
       if(local && !pr.kind){ remote.pinned = !!local.pinned; remote.created = local.created || remote.created; }
+      // Codes / À faire encore vides ici : on prend simplement la version du Drive, jamais de conflit
+      if(local && local.kind!=="note" && !(local.body||"").trim()) local.dirty = false;
       if(local && local.dirty){
         if(local.deleted) continue;
         if(fullText(local)===fullText(remote) || (local.kind!=="note" && local.body===remote.body)){ local.driveId=f.id; local.driveMod=f.modifiedTime; changed.push(local); continue; }
