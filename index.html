@@ -60,8 +60,27 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;padding-top:env
 .page-in{max-width:760px;margin:0 auto;padding:4px 28px 120px}
 #text{width:100%;border:0;outline:none;resize:none;background:none;font-size:16px;line-height:1.6;min-height:70vh;padding:0;display:block}
 #text::first-line{font-size:24px;font-weight:700;line-height:1.5}
-.links{font-size:13px;color:var(--mute);margin-top:18px}
-.links button{color:var(--accent);margin-right:10px}
+.links{font-size:13px;color:var(--mute);margin-top:22px;border-top:1px solid var(--line);padding-top:10px}
+.links:empty{display:none}
+.lk{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:baseline;margin:6px 0}
+.lk>span{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;margin-right:4px;min-width:84px}
+.lk button{color:var(--accent);padding:1px 0;margin-right:8px}
+.lk .wd{color:var(--ink);background:rgba(127,127,127,.12);border-radius:999px;padding:1px 9px;margin:0;font-size:12.5px}
+.lk .wd i{font-style:normal;color:var(--mute);font-size:11px}
+.lk .wd.tag{color:var(--accent)}
+.page-in.wide{max-width:none;padding:0 14px 40px}
+.gtop{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:2px 0 8px}
+.gtop .chips{margin:0}
+.gnote{font-size:12px;color:var(--mute)}
+.gwrap{height:calc(100dvh - 170px);min-height:320px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg)}
+#gcv{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.cloud{line-height:1.9;text-align:center;padding:18px 8px;max-width:900px;margin:0 auto}
+.cw{margin:0 7px;color:var(--ink);font-weight:500}
+.cw.tag{color:var(--accent)}
+.cw.on{background:var(--sel);color:var(--sel-ink);border-radius:6px;padding:0 4px;opacity:1!important}
+#gpanel{max-width:760px;margin:14px auto 0}
+#gpanel h3{font-size:18px;margin:6px 0 6px}
+#gpanel h3 span{font-size:12px;color:var(--mute);font-weight:400;margin-left:6px}
 h2{font-size:24px;font-weight:700;margin:6px 0 14px}
 .add{width:100%;border:0;border-bottom:1px solid var(--line);outline:none;background:none;font-size:16px;padding:10px 2px;margin-bottom:6px}
 .todo{display:flex;gap:12px;align-items:flex-start;padding:9px 2px;border-bottom:1px solid var(--line)}
