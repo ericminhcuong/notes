@@ -142,7 +142,7 @@ function renderMain(){
     bar.innerHTML = `${backBtn}<span class="when"></span>`; renderArchive();
   } else if(m.kind==="anote"){
     const n = S.archive && S.archive[m.idx]; if(!n){ show({kind:"archive"}); return; }
-    bar.innerHTML = `${backBtn}<span class="when">Archive Evernote${n.f?" · "+esc(n.f):""}</span><button class="keep" data-act="keep">Ramener dans mes notes</button>`;
+    bar.innerHTML = `${backBtn}${m.from==="graph"?`<button class="keep" data-act="tograph">‹ Graphe</button>`:""}<span class="when">Archive Evernote${n.f?" · "+esc(n.f):""}</span><button class="keep" data-act="keep">Ramener dans mes notes</button>`;
     editor({title:n.t, body:n.b}, false);
   }
 }
@@ -248,8 +248,8 @@ document.addEventListener("keydown", e => {
 const findByTitle = t => { t = t.split("|")[0].split("#")[0].trim().toLowerCase(); return plainNotes().find(n => (n.title||"").toLowerCase() === t); };
 
 /* ===== Liens entre les notes : #tags, [[liens]], titres cités et mots partagés (comme Obsidian) ===== */
-const STOP = new Set(("aussi autre autres avant avec avez avoir avons bien cela celle celles celui cette ceux chez comme comment dans depuis donc dont elle elles encore entre etre être fait faire faut font hors ici leur leurs lors mais même meme mieux moins nous notre nos pour plus peut peux pouvoir puis quand quel quelle quelles quels que qui quoi sans sera serait ses son sont sous suis tout tous toute toutes très tres trop une vers vous votre vos alors après apres assez avait avoir chaque chose choses ceci ainsi jamais rien deja déjà dire dit fois juste mettre peu pas parce pendant point pourquoi quelque quelques sinon soit tant tellement voir vraiment ça cest c'est qu'il qu'on qu'elle jusqu'à jusqu aujourd'hui aujourdhui demain hier matin soir lundi mardi mercredi jeudi vendredi samedi dimanche janvier fevrier février mars avril juin juillet aout août septembre octobre novembre decembre décembre heure heures jour jours semaine mois annee année ans bonjour merci cordialement salut bonne bonnes besoin envoyer avoir aller vais va allons etait était étaient sommes avez fera ferai pourra pourrait doit dois devrait veux veut voulons that this with from have your will what when there their they them about would could should just been were then than into also only some more very other which https http www com html gmail beaucoup deux trois quatre cinq durant moment moments temps date dates page pages titre texte test code prochaine prochain peut-on peut-etre peut-être euros mail mails entree entrée enlever ecrire écrire question questions appel appels nouvelles nouveau nouvelle nouveaux visite chose personne personnes partie premier premiere première dernier derniere dernière faudrait pourrait idee idée idees idées exemple lien liens envoi envoye envoyé semaines rendez-vous merci voila voilà suite debut début eric éric minh cuong castaing ".split(" ")).map(w=>w.normalize("NFD").replace(/[̀-ͯ]/g,"")));
-const fold = w => w.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"");
+const STOP = new Set(("aussi autre autres avant avec avez avoir avons bien cela celle celles celui cette ceux chez comme comment dans depuis donc dont elle elles encore entre etre être fait faire faut font hors ici leur leurs lors mais même meme mieux moins nous notre nos pour plus peut peux pouvoir puis quand quel quelle quelles quels que qui quoi sans sera serait ses son sont sous suis tout tous toute toutes très tres trop une vers vous votre vos alors après apres assez avait avoir chaque chose choses ceci ainsi jamais rien deja déjà dire dit fois juste mettre peu pas parce pendant point pourquoi quelque quelques sinon soit tant tellement voir vraiment ça cest c'est qu'il qu'on qu'elle jusqu'à jusqu aujourd'hui aujourdhui demain hier matin soir lundi mardi mercredi jeudi vendredi samedi dimanche janvier fevrier février mars avril juin juillet aout août septembre octobre novembre decembre décembre heure heures jour jours semaine mois annee année ans bonjour merci cordialement salut bonne bonnes besoin envoyer avoir aller vais va allons etait était étaient sommes avez fera ferai pourra pourrait doit dois devrait veux veut voulons that this with from have your will what when there their they them about would could should just been were then than into also only some more very other which https http www com html gmail beaucoup deux trois quatre cinq durant moment moments temps date dates page pages titre texte test code prochaine prochain peut-on peut-etre peut-être euros mail mails entree entrée enlever ecrire écrire question questions appel appels nouvelles nouveau nouvelle nouveaux visite chose personne personnes partie premier premiere première dernier derniere dernière faudrait pourrait idee idée idees idées exemple lien liens envoi envoye envoyé semaines rendez-vous merci voila voilà suite debut début eric éric minh cuong castaing filename jpeg jpg png pdf heic source unknown untitled sans-titre email numero numéro telephone téléphone tel demander appeler appeller ieme gros fort haut cote côté lent main ".split(" ")).map(w=>w.normalize("NFD").replace(/[̀-ͯ]/g,"")));
+const fold = w => w.toLowerCase().replace(/\u2019/g,"'").normalize("NFD").replace(/[̀-ͯ]/g,"");
 let GD = null;
 function graphData(){
   const ns = plainNotes();
@@ -321,20 +321,87 @@ function renderLinks(){
 }
 
 /* ===== Vue Graphe / Nuage ===== */
-S.gview = "graph"; S.gterm = null;
+S.gview = "graph"; S.gterm = null; S.gscope = "notes";
 let GS = null;   // simulation en cours
-function renderGraph(){
-  const bar = $("#bar");
-  bar.innerHTML = `${backBtn}<span class="when"></span>`;
-  const g = graphData();
-  const nTerms = g.terms.size;
-  $("#page").innerHTML = `<div class="gtop"><div class="chips"><button class="chip" data-gview="graph" aria-pressed="${S.gview==="graph"}">Graphe</button><button class="chip" data-gview="cloud" aria-pressed="${S.gview==="cloud"}">Nuage de mots</button></div><span class="gnote">${g.docs.length} notes · ${nTerms} mots · ${g.links.length} liens</span></div>` +
-    (S.gview==="graph" ? `<div class="gwrap"><canvas id="gcv"></canvas></div>` : `<div class="cloud" id="cloud"></div>`) + `<div id="gpanel"></div>`;
-  if(S.gview==="graph") startGraph(g); else { stopGraph(); renderCloud(g); }
+let AG = null;   // graphe de l'archive Evernote (calculé une fois, gardé sur l'appareil)
+const curData = () => S.gscope==="archive" ? AG : graphData();
+
+/* Archive Evernote : mots caractéristiques de chaque note, puis réseau des mots qui reviennent ensemble */
+async function archGraph(progress){
+  await loadArchive(); const A = S.archive || []; const mod = (await kvGet("archMod")) || String(A.length);
+  if(AG && AG.mod === mod) return AG;
+  const c = await kvGet("archGraph");
+  if(c && c.v === 3 && c.mod === mod){ AG = {mod, archive:true, terms:new Map(c.terms.map(([key,label,ids]) => [key, {key, label, tag:false, ids:new Set(ids)}])), edges:c.edges, n:A.length}; return AG; }
+  const N = A.length, df = new Map(), per = new Array(N), forms = new Map();
+  for(let i=0; i<N; i++){
+    const n = A[i], raw = ((n.t||"") + "\n" + (n.b||"")).slice(0, 20000).replace(/https?:\/\/\S+|\S+@\S+\.\S+/g," ");
+    const counts = new Map();
+    for(const m of raw.matchAll(/[\p{L}][\p{L}'’-]{3,}/gu)){
+      let w = m[0].replace(/^[ldjmnst]['’]/i,"").replace(/['’-]+$/,""); if(w.length < 4) continue;
+      const f = fold(w); if(STOP.has(f)) continue;
+      counts.set(f, (counts.get(f)||0) + 1); const k = f + "\u0001" + w; forms.set(k, (forms.get(k)||0) + 1);
+    }
+    per[i] = counts; counts.forEach((_,w) => df.set(w, (df.get(w)||0) + 1));
+    if(i % 250 === 0){ progress && progress(i/N); await sleep(0); }
+  }
+  const maxDf = Math.max(5, N*0.06), top = new Array(N), weight = new Map();
+  for(let i=0; i<N; i++){
+    const counts = per[i]; let tot = 0; counts.forEach(c => tot += c); tot = tot || 1;
+    const best = [];
+    counts.forEach((c,w) => { const x = df.get(w); if(x < 3 || x > maxDf) return; best.push([w, (c/tot) * Math.log(N/x)]); });
+    best.sort((a,b)=>b[1]-a[1]); top[i] = best.slice(0, 6).map(x=>x[0]);
+    top[i].forEach(w => weight.set(w, (weight.get(w)||0) + 1)); per[i] = null;
+  }
+  const kept = [...weight].filter(([,c]) => c >= 3).sort((a,b)=>b[1]-a[1]).slice(0, 240).map(x=>x[0]);
+  const keep = new Set(kept), terms = new Map(), label = new Map();
+  forms.forEach((c,k) => { const [f,w] = k.split("\u0001"); if(!keep.has(f)) return; const b = label.get(f); if(!b || c > b[1]) label.set(f, [w,c]); });
+  kept.forEach(w => terms.set(w, {key:w, label:(label.get(w)||[w])[0], tag:false, ids:new Set()}));
+  const co = new Map();
+  top.forEach((ws, i) => { const k = ws.filter(w => keep.has(w)); k.forEach(w => terms.get(w).ids.add(i));
+    for(let a=0; a<k.length; a++) for(let b=a+1; b<k.length; b++){ const key = k[a] < k[b] ? k[a]+"\u0001"+k[b] : k[b]+"\u0001"+k[a]; co.set(key, (co.get(key)||0) + 1); } });
+  const byTerm = new Map(); co.forEach((c,key) => { if(c < 2) return; const [a,b] = key.split("\u0001"); [a,b].forEach(t => { if(!byTerm.has(t)) byTerm.set(t, []); byTerm.get(t).push([key,c]); }); });
+  const ek = new Set(); byTerm.forEach(list => list.sort((x,y)=>y[1]-x[1]).slice(0, 4).forEach(([key]) => ek.add(key)));
+  const edges = [...ek].map(key => { const [a,b] = key.split("\u0001"); return [a, b, co.get(key)]; });
+  AG = {mod, archive:true, terms, edges, n:N};
+  kvSet("archGraph", {v:3, mod, terms:[...terms.values()].map(t => [t.key, t.label, [...t.ids]]), edges}).catch(()=>{});
+  return AG;
+}
+
+/* modèles pour le dessin : nœuds + liens */
+function notesModel(g){
+  const nodes = [], edges = [];
+  g.docs.forEach(d => nodes.push({key:"n:"+d.id, type:"note", id:d.id, label:d.title}));
+  g.terms.forEach(t => nodes.push({key:"t:"+t.key, type:"term", term:t.key, label:t.label, tag:t.tag, w:t.ids.size}));
+  g.terms.forEach(t => t.ids.forEach(id => edges.push(["n:"+id, "t:"+t.key, 60])));
+  g.links.forEach(([a,b]) => edges.push(["n:"+a, "n:"+b, 80]));
+  return {nodes, edges};
+}
+function archModel(ag){
+  const nodes = [...ag.terms.values()].map(t => ({key:"t:"+t.key, type:"term", term:t.key, label:t.label, w:t.ids.size}));
+  const edges = ag.edges.map(([a,b]) => ["t:"+a, "t:"+b, 90]);
+  return {nodes, edges};
+}
+
+async function renderGraph(){
+  $("#bar").innerHTML = `${backBtn}<span class="when"></span>`;
+  const chip = (attr, val, cur, txt) => `<button class="chip" data-${attr}="${val}" aria-pressed="${cur===val}">${txt}</button>`;
+  const top = note => `<div class="gtop"><div class="chips">${chip("gscope","notes",S.gscope,"Mes notes")}${chip("gscope","archive",S.gscope,"Archive Evernote")}</div><div class="chips">${chip("gview","graph",S.gview,"Graphe")}${chip("gview","cloud",S.gview,"Nuage de mots")}</div><span class="gnote">${note}</span></div>`;
+  if(S.gscope==="archive" && !(AG && AG.mod === ((await kvGet("archMod")) || String((S.archive||[]).length)) )){
+    stopGraph();
+    $("#page").innerHTML = top("") + `<div class="empty" id="gwait">Lecture de l'archive Evernote…</div>`;
+    await loadArchive();
+    if(!S.archive.length){ $("#gwait").innerHTML = `L'archive Evernote n'est pas encore sur cet appareil.`; return; }
+    await archGraph(f => { const w = $("#gwait"); if(w) w.textContent = `Lecture de l'archive Evernote… ${Math.round(f*100)} %`; });
+    if(S.main.kind !== "graph" || S.gscope !== "archive") return;
+  }
+  const D = curData();
+  const info = S.gscope==="archive" ? `${D.n} notes · ${D.terms.size} mots · ${D.edges.length} liens entre mots` : `${D.docs.length} notes · ${D.terms.size} mots · ${D.links.length} liens`;
+  $("#page").innerHTML = top(info) + (S.gview==="graph" ? `<div class="gwrap"><canvas id="gcv"></canvas></div>` : `<div class="cloud" id="cloud"></div>`) + `<div id="gpanel"></div>`;
+  if(S.gview==="graph") startGraph(S.gscope==="archive" ? archModel(D) : notesModel(D)); else { stopGraph(); renderCloud(D); }
   renderGPanel();
 }
-function renderCloud(g){
-  const ts = [...g.terms.values()]; if(!ts.length){ $("#cloud").innerHTML = `<div class="empty">Pas encore assez de notes reliées.</div>`; return; }
+function renderCloud(D){
+  const ts = [...D.terms.values()]; if(!ts.length){ $("#cloud").innerHTML = `<div class="empty">Pas encore assez de notes reliées.</div>`; return; }
   const mx = Math.max(...ts.map(t=>t.ids.size)), mn = Math.min(...ts.map(t=>t.ids.size));
   ts.sort((a,b)=>a.label.localeCompare(b.label,"fr",{sensitivity:"base"}));
   $("#cloud").innerHTML = ts.map(t => { const r = mx>mn ? (t.ids.size-mn)/(mx-mn) : .5;
@@ -342,24 +409,27 @@ function renderCloud(g){
 }
 function renderGPanel(){
   const p = $("#gpanel"); if(!p) return;
-  const g = graphData(), t = S.gterm && g.terms.get(S.gterm);
-  if(!t){ p.innerHTML = `<div class="hint">${S.gview==="graph" ? "Touche un mot pour voir les notes qu'il relie, touche une note pour l'ouvrir. Fais glisser pour déplacer, pince ou molette pour zoomer." : "Plus un mot est gros, plus il relie de notes. Touche un mot pour voir ses notes."}</div>`; return; }
+  const D = curData(), t = D && S.gterm && D.terms.get(S.gterm);
+  if(!t){ p.innerHTML = `<div class="hint">${S.gview==="graph" ? (S.gscope==="archive" ? "Chaque point est un mot qui revient dans tes notes Evernote ; deux mots sont reliés quand ils reviennent souvent dans les mêmes notes. Touche un mot pour voir ses notes." : "Touche un mot pour voir les notes qu'il relie, touche une note pour l'ouvrir.") + " Fais glisser pour déplacer, pince ou molette pour zoomer." : "Plus un mot est gros, plus il relie de notes. Touche un mot pour voir ses notes."}</div>`; return; }
+  if(S.gscope==="archive"){
+    const A = S.archive || [], ids = [...t.ids].filter(i=>A[i]).sort((a,b)=>(A[b].u||0)-(A[a].u||0));
+    p.innerHTML = `<h3>${esc(t.label)} <span>${ids.length} notes Evernote</span></h3>` + ids.slice(0,200).map(i=>{ const n=A[i]; return `<button class="arow" data-aid="${i}"><div class="t">${esc(n.t||"Sans titre")}</div><div class="s">${esc(fmtShort(n.u))} · ${esc(n.f||"")} — ${esc((n.b||"").replace(/\s+/g," ").slice(0,100))}</div></button>`; }).join("");
+    return;
+  }
   const ids = [...t.ids].filter(id=>S.notes[id]).sort((a,b)=>S.notes[b].updated-S.notes[a].updated);
   p.innerHTML = `<h3>${esc(t.label)} <span>${ids.length} notes</span></h3>` + ids.map(id=>{ const n=S.notes[id]; return `<button class="arow" data-open="${esc(id)}"><div class="t">${esc(n.title||"Sans titre")}</div><div class="s">${esc(fmtShort(n.updated))} — ${esc(snippet(n))}</div></button>`; }).join("");
 }
 function stopGraph(){ if(GS){ cancelAnimationFrame(GS.raf); GS.ro && GS.ro.disconnect(); GS = null; } }
-function startGraph(g){
+function startGraph(model){
   stopGraph();
   const cv = $("#gcv"), ctx = cv.getContext("2d");
   const nodes = [], idx = new Map();
-  const add = (key, o) => { o.key = key; o.x = (Math.random()-.5)*400; o.y = (Math.random()-.5)*400; o.vx = 0; o.vy = 0; o.nb = new Set(); idx.set(key, nodes.length); nodes.push(o); };
-  g.docs.forEach(d => add("n:"+d.id, {type:"note", id:d.id, label:d.title}));
-  g.terms.forEach(t => add("t:"+t.key, {type:"term", term:t.key, label:t.label, tag:t.tag, w:t.ids.size}));
+  model.nodes.forEach(o => { o.x = (Math.random()-.5)*400; o.y = (Math.random()-.5)*400; o.vx = 0; o.vy = 0; o.nb = new Set(); idx.set(o.key, nodes.length); nodes.push(o); });
   const edges = [];
-  const link = (a,b,len) => { const i=idx.get(a), j=idx.get(b); if(i==null||j==null||i===j) return; edges.push([i,j,len]); nodes[i].nb.add(j); nodes[j].nb.add(i); };
-  g.terms.forEach(t => t.ids.forEach(id => link("n:"+id, "t:"+t.key, 60)));
-  g.links.forEach(([a,b]) => link("n:"+a, "n:"+b, 80));
-  nodes.forEach(o => o.r = o.type==="term" ? 3 + Math.sqrt(o.w)*2.2 : 3.2 + Math.min(4, o.nb.size*.5));
+  model.edges.forEach(([a,b,len]) => { const i=idx.get(a), j=idx.get(b); if(i==null||j==null||i===j) return; edges.push([i,j,len]); nodes[i].nb.add(j); nodes[j].nb.add(i); });
+  const maxW = Math.max(1, ...nodes.filter(o=>o.type==="term").map(o=>o.w));
+  nodes.forEach(o => { if(o.type==="term") o.rel = o.w/maxW; });
+  nodes.forEach(o => o.r = o.type==="term" ? 3.5 + Math.sqrt(o.rel)*9 : 3.2 + Math.min(4, o.nb.size*.5));
   const st = GS = {nodes, edges, view:{x:0,y:0,k:1}, alpha:1, hover:-1, drag:null, raf:0, ptrs:new Map()};
   const tick = () => {
     const n = nodes.length, a = st.alpha;
@@ -386,9 +456,9 @@ function startGraph(g){
     nodes.forEach((p,i) => { ctx.globalAlpha = on(i) ? 1 : .18; ctx.fillStyle = p.type==="term" ? C("--accent") : C("--mute"); if(p.type==="note" && i===focus) ctx.fillStyle = C("--ink");
       ctx.beginPath(); ctx.arc(p.x,p.y,p.r*rs,0,7); ctx.fill(); });
     ctx.textAlign = "center"; ctx.textBaseline = "top";
-    nodes.forEach((p,i) => { const show = focus>=0 ? on(i) && (p.type==="term" || i===focus || v.k>.6 || nodes[focus].type==="term") : p.type==="term" ? (v.k>.55 || p.w>=3) : v.k>1.3;
+    nodes.forEach((p,i) => { const show = focus>=0 ? on(i) && (p.type==="term" || i===focus || v.k>.6 || nodes[focus].type==="term") : p.type==="term" ? p.rel >= (st.W<600 ? .4 : .3) - (v.k - .4)*.8 : v.k>1.3;
       if(!show) return; ctx.globalAlpha = on(i) ? 1 : .15;
-      ctx.font = `${p.type==="term" ? 600 : 400} ${(p.type==="term" ? 11 + Math.min(5,p.w*.5) : 10.5)/Math.min(v.k, 1.4)}px -apple-system,Helvetica,Arial,sans-serif`;
+      ctx.font = `${p.type==="term" ? 600 : 400} ${(p.type==="term" ? 11 + p.rel*6 : 10.5)/Math.min(v.k, 1.4)}px -apple-system,Helvetica,Arial,sans-serif`;
       ctx.fillStyle = p.type==="term" ? C("--ink") : C("--mute"); ctx.fillText(p.label.length>34 ? p.label.slice(0,32)+"…" : p.label, p.x, p.y+p.r*rs+2/v.k); });
     ctx.globalAlpha = 1;
   };
@@ -420,12 +490,13 @@ function startGraph(g){
     st.view.x = cx-(cx-st.view.x)*k/k0; st.view.y = cy-(cy-st.view.y)*k/k0; st.view.k=k; }, {passive:false});
   st.focusTerm = () => { st.touched = false; place(); };
 }
-function openTerm(key){ S.gterm = key; if(S.main.kind==="graph"){ if(S.gview==="cloud") renderCloud(graphData()); renderGPanel(); GS && GS.focusTerm && GS.focusTerm(key); } else show({kind:"graph"}); }
+function openTerm(key){ S.gterm = key; if(S.main.kind==="graph"){ if(S.gview==="cloud") renderCloud(curData()); renderGPanel(); GS && GS.focusTerm && GS.focusTerm(key); } else { S.gscope = "notes"; show({kind:"graph"}); } }
 
 $("#bar").addEventListener("click", e => {
   const b = e.target.closest("[data-act]"); if(!b) return; const a = b.dataset.act;
-  if(a==="back"){ leaveNote(); if(S.main.kind==="anote"){ S.main={kind:"archive"}; renderMain(); } else { renderSide(); setPane("list"); } return; }
+  if(a==="back"){ leaveNote(); if(S.main.kind==="anote"){ S.main={kind:S.main.from==="graph"?"graph":"archive"}; renderMain(); } else { renderSide(); setPane("list"); } return; }
   if(a==="new"){ newNote(); return; }
+  if(a==="tograph"){ show({kind:"graph"}); return; }
   if(a==="pin"){ commit(); const n=S.notes[S.main.id]; if(!n || n._new){ toast("Écris d'abord quelque chose"); return; } n.pinned=!n.pinned; save(n); renderMain(); renderSide(); return; }
   if(a==="del"){ delNote(S.main.id); return; }
   if(a==="keep"){ const x=S.archive[S.main.idx]; const n={id:uid("n"), kind:"note", title:x.t||"", body:x.b||"", pinned:false, created:x.u||Date.now(), updated:Date.now()};
@@ -435,6 +506,7 @@ $("#page").addEventListener("click", e => {
   const o = e.target.closest("[data-open]"); if(o){ show({kind:"note", id:o.dataset.open}); return; }
   const tm = e.target.closest("[data-term]"); if(tm){ openTerm(tm.dataset.term); return; }
   const gv = e.target.closest("[data-gview]"); if(gv){ S.gview = gv.dataset.gview; renderGraph(); return; }
+  const gsc = e.target.closest("[data-gscope]"); if(gsc){ if(S.gscope!==gsc.dataset.gscope){ S.gscope = gsc.dataset.gscope; S.gterm = null; } renderGraph(); return; }
   const tr = e.target.closest("[data-ti]");
   if(tr){ const i=+tr.dataset.ti, a=e.target.closest("[data-act]")?.dataset.act, l=parseTodos(todoNote().body), t=l.find(x=>x.i===i); if(!t) return;
     if(a==="toggle"){ t.done=!t.done; setTodos(l); renderMain(); }
@@ -444,7 +516,7 @@ $("#page").addEventListener("click", e => {
   if(a==="import"){ $("#fileIn").click(); return; }
   if(a==="amore"){ S.archShow += 300; renderArchive(); return; }
   const af = e.target.closest("[data-afolder]"); if(af){ S.afolder=af.dataset.afolder; S.archShow=150; renderArchive(); return; }
-  const ar = e.target.closest("[data-aid]"); if(ar){ S.main={kind:"anote", idx:+ar.dataset.aid}; renderMain(); $(".page").scrollTop=0; }
+  const ar = e.target.closest("[data-aid]"); if(ar){ S.main={kind:"anote", idx:+ar.dataset.aid, from:S.main.kind==="graph"?"graph":null}; renderMain(); $(".page").scrollTop=0; }
 });
 $("#page").addEventListener("focusout", e => {
   if(e.target.dataset && e.target.dataset.act==="edit"){ const i=+e.target.closest("[data-ti]").dataset.ti, l=parseTodos(todoNote().body), t=l.find(x=>x.i===i), v=e.target.innerText.trim();
