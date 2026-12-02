@@ -59,7 +59,16 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;padding-top:env
 .page{flex:1;overflow:auto;-webkit-overflow-scrolling:touch}
 .page-in{max-width:760px;margin:0 auto;padding:4px 28px 120px}
 #text{width:100%;border:0;outline:none;resize:none;background:none;font-size:16px;line-height:1.6;min-height:70vh;padding:0;display:block}
-#text::first-line{font-size:24px;font-weight:700;line-height:1.5}
+.tw{position:relative}
+.tw #text{position:relative;z-index:1}
+.hl{position:absolute;inset:0;z-index:0;pointer-events:none;color:transparent;font-size:16px;line-height:1.6;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;padding:0;margin:0}
+.hl mark{color:transparent;background:rgba(255,204,0,.35);border-radius:3px}
+.hl mark.cur{background:rgba(255,170,0,.75)}
+#hitbar{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:50;display:flex;align-items:center;gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 12px;box-shadow:0 4px 16px rgba(0,0,0,.12);font-size:13px;color:var(--mute)}
+#hitbar span{margin-right:6px;max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#hitbar button{width:30px;height:30px;border-radius:50%;color:var(--ink);font-size:15px}
+#hitbar button:hover{background:rgba(127,127,127,.15)}
+#text::first-line,.hl::first-line{font-size:24px;font-weight:700;line-height:1.5}
 .links{font-size:13px;color:var(--mute);margin-top:22px;border-top:1px solid var(--line);padding-top:10px}
 .links:empty{display:none}
 .lk{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:baseline;margin:6px 0}

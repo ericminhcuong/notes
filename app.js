@@ -63,7 +63,7 @@ function noteItem(n){
 function renderSide(){
   const q = S.q.trim().toLowerCase();
   let ns = plainNotes();
-  if(q) ns = ns.filter(n => fullText(n).toLowerCase().includes(q));
+  if(q){ const fq = sfold(q); ns = ns.filter(n => sfold(fullText(n)).includes(fq)); }
   ns.sort((a,b)=>b.updated-a.updated);
   const pinned = ns.filter(n=>n.pinned), rest = ns.filter(n=>!n.pinned);
   const openTodos = parseTodos((live().find(n=>n.kind==="todo")||{}).body).filter(t=>!t.done).length;
@@ -87,7 +87,7 @@ function renderSide(){
   }
   $("#side").innerHTML = h;
 }
-$("#q").addEventListener("input", e => { clearTimeout(e.target._t); e.target._t = setTimeout(() => { S.q = e.target.value; renderSide(); }, 120); });
+$("#q").addEventListener("input", e => { clearTimeout(e.target._t); e.target._t = setTimeout(() => { S.q = e.target.value; renderSide(); HIT.cur = 0; markHits(true); }, 120); });
 $("#side").addEventListener("click", e => {
   const fb = e.target.closest("[data-fold]"); if(fb && !S.q.trim()){ const k=fb.dataset.fold; FOLD[k]=!FOLD[k]; try{ localStorage.setItem("mn.fold", JSON.stringify(FOLD)); }catch(_){} renderSide(); return; }
   const a = e.target.closest("[data-act]")?.dataset.act;
@@ -106,14 +106,56 @@ const ico = {
   trash:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>`,
   neu:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
 };
+
+/* ===== Recherche dans la note : aller au mot cherché ===== */
+const DIA = /[̀-ͯ]/g;
+const sfold = s => (s||"").normalize("NFD").replace(DIA,"").toLowerCase().replace(/[’']/g,"'");
+function findAll(text, q){
+  q = sfold(q.trim()); if(!q) return [];
+  let f = "", map = [];
+  for(let i=0;i<text.length;i++){ const c = text[i]; let k = c.normalize("NFD").replace(DIA,"").toLowerCase(); if(c==="’") k="'"; for(let j=0;j<k.length;j++){ f += k[j]; map.push(i); } }
+  const out = []; let at = f.indexOf(q);
+  while(at >= 0){ out.push([map[at], map[at+q.length-1]+1]); at = f.indexOf(q, at+q.length); }
+  return out;
+}
+let HIT = {list:[], cur:0};
+function markHits(jump){
+  const t = $("#text"), hl = $("#hl"); if(!t || !hl) return;
+  const q = (S.q||"").trim();
+  HIT.list = q ? findAll(t.value, q) : [];
+  if(!HIT.list.length){ hl.innerHTML = ""; renderHitBar(); return; }
+  if(HIT.cur >= HIT.list.length) HIT.cur = 0;
+  let h = "", last = 0;
+  HIT.list.forEach(([a,b],k) => { h += esc(t.value.slice(last,a)) + `<mark${k===HIT.cur?' class="cur"':''}>` + esc(t.value.slice(a,b)) + "</mark>"; last = b; });
+  hl.innerHTML = h + esc(t.value.slice(last)) + "\n";
+  renderHitBar();
+  if(jump) scrollToHit();
+}
+function scrollToHit(){
+  const m = document.querySelector("#hl mark.cur"), pg = $(".page"), t = $("#text"); if(!m || !pg) return;
+  const y = m.getBoundingClientRect().top - pg.getBoundingClientRect().top + pg.scrollTop;
+  pg.scrollTo({top: Math.max(0, y - pg.clientHeight/3), behavior: "smooth"});
+  const [a,b] = HIT.list[HIT.cur] || []; if(t && a!=null){ try{ t.setSelectionRange(a,b); }catch(_){} }
+}
+function stepHit(d){ if(!HIT.list.length) return; HIT.cur = (HIT.cur + d + HIT.list.length) % HIT.list.length; markHits(true); }
+function renderHitBar(){
+  let bar = $("#hitbar");
+  if(!HIT.list.length || !["note","codes","anote"].includes(S.main.kind)){ if(bar) bar.remove(); return; }
+  if(!bar){ bar = document.createElement("div"); bar.id = "hitbar"; document.body.appendChild(bar); }
+  bar.innerHTML = `<span>« ${esc(S.q.trim())} » ${HIT.cur+1}/${HIT.list.length}</span><button data-hit="-1" aria-label="Précédent">↑</button><button data-hit="1" aria-label="Suivant">↓</button><button data-hit="0" aria-label="Fermer">×</button>`;
+}
+document.addEventListener("click", e => { const b = e.target.closest("[data-hit]"); if(!b) return; const d = +b.dataset.hit;
+  if(d) stepHit(d); else { const q=$("#q"); q.value=""; S.q=""; HIT={list:[],cur:0}; markHits(false); renderSide(); } });
 const backBtn = `<button class="back" data-act="back">‹ Notes</button>`;
 function show(m){ leaveNote(); S.main = m; renderMain(); renderSide(); setPane("main"); $(".page").scrollTop = 0; }
 function grow(t){ t.style.height="auto"; t.style.height=Math.max(t.scrollHeight, innerHeight*0.7)+"px"; }
 function editor(n, editable=true){
-  $("#page").innerHTML = `<textarea id="text" spellcheck="true" placeholder="Écris…" ${editable?"":"readonly"}>${esc(fullText(n))}</textarea><div class="links" id="links"></div>`;
+  $("#page").innerHTML = `<div class="tw"><div class="hl" id="hl" aria-hidden="true"></div><textarea id="text" spellcheck="true" placeholder="Écris…" ${editable?"":"readonly"}>${esc(fullText(n))}</textarea></div><div class="links" id="links"></div>`;
   const t = $("#text"); grow(t);
-  if(editable) t.addEventListener("input", () => { grow(t); dirty = true; scheduleCommit(); });
+  if(editable) t.addEventListener("input", () => { grow(t); dirty = true; scheduleCommit(); if(HIT.list.length) markHits(false); });
   renderLinks();
+  HIT = {list:[], cur:0};
+  if((S.q||"").trim()) requestAnimationFrame(() => markHits(true)); else renderHitBar();
 }
 function renderMain(){
   const m = S.main, bar = $("#bar");
@@ -227,12 +269,14 @@ document.addEventListener("keydown", e => {
   const inField = !!e.target.closest?.("textarea, input, [contenteditable=true]");
   if(k==="Escape" && $("#ctx")){ closeMenu(); return; }
   if(mod && kl==="n" && (e.altKey || !e.shiftKey)){ e.preventDefault(); newNote(); setTimeout(()=>$("#text")?.focus(), 30); return; }
+  if(mod && kl==="g" && HIT.list.length){ e.preventDefault(); stepHit(e.shiftKey?-1:1); return; }
   if(mod && kl==="f" && !e.shiftKey){ e.preventDefault(); const q=$("#q"); setPane("list"); q.focus(); q.select(); return; }
   if(mod && kl==="p" && e.shiftKey){ if(S.main.kind==="note" && S.main.id){ e.preventDefault(); commit(); pinNote(S.main.id); } return; }
   if(mod && kl==="d" && !inField){ if(S.main.kind==="note" && S.main.id){ e.preventDefault(); dupNote(S.main.id); } return; }
   if(mod && kl==="z" && !e.shiftKey && !inField && lastDel){ e.preventDefault(); undoDel(); return; }
   if(inField){
-    if(k==="Escape" && e.target.id==="q"){ e.target.value=""; S.q=""; renderSide(); e.target.blur(); }
+    if(k==="Escape" && e.target.id==="q"){ e.target.value=""; S.q=""; renderSide(); markHits(false); e.target.blur(); }
+    if(k==="Enter" && e.target.id==="q" && HIT.list.length){ e.preventDefault(); stepHit(e.shiftKey?-1:1); }
     else if(k==="Escape" && e.target.id==="text"){ e.target.blur(); focusItem(S.main.id); }
     return; }
   const item = e.target.closest?.("[data-nid]");
@@ -529,8 +573,8 @@ document.addEventListener("visibilitychange", () => { if(document.hidden){ commi
 
 /* ===== Archive Evernote (sur l'appareil seulement) ===== */
 async function loadArchive(){ if(S.archive) return; S.archive = (await kvGet("archive")) || []; S.archCount = S.archive.length; }
-function archMatches(q, folder){ q=(q||"").trim().toLowerCase();
-  return (S.archive||[]).map((n,i)=>[n,i]).filter(([n]) => (!folder || (n.f||"").split(" / ")[0]===folder) && (!q || (n._l || (n._l=(n.t+"\n"+n.b+"\n"+n.f).toLowerCase())).includes(q))); }
+function archMatches(q, folder){ q=sfold((q||"").trim());
+  return (S.archive||[]).map((n,i)=>[n,i]).filter(([n]) => (!folder || (n.f||"").split(" / ")[0]===folder) && (!q || (n._l || (n._l=sfold(n.t+"\n"+n.b+"\n"+n.f))).includes(q))); }
 async function renderArchive(){
   await loadArchive(); const page = $("#page");
   if(!S.archive.length){ page.innerHTML = `<h2>Archive Evernote</h2><div class="empty">Pas encore sur cet appareil.<br><br><button class="pill primary" data-act="import">Importer le fichier de notes</button></div>`; return; }
