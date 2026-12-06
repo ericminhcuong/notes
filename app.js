@@ -75,13 +75,14 @@ function renderSide(){
     h += `<button class="item row ${S.main.kind==="todo"?"on":""}" data-go="todo">À faire <span class="n">${openTodos||""}</span></button>`;
     h += `<button class="item row ${S.main.kind==="graph"?"on":""}" data-go="graph">Graphe</button>`;
   }
+  if(q){ const fq = sfold(q); for(const [k,label] of [["codes","Codes"],["todo","À faire"]]){ const sn = live().find(n=>n.kind===k); if(sn && sfold(fullText(sn)).includes(fq)) h += `<button class="item row" data-go="${k}">${label}</button>`; } }
   if(pinned.length || !q) h += fold("pinned","Épinglées",pinned.length, pinned.length ? pinned.map(noteItem).join("") : `<div class="more">Aucune note épinglée</div>`);
   let inner = rest.length ? rest.slice(0, q?200:S.showAll).map(noteItem).join("") : `<div class="more">${q?"Aucune note":"Pas encore de note"}</div>`;
   if(!q && rest.length > S.showAll) inner += `<button class="more" data-act="showmore">Afficher les ${rest.length-S.showAll} autres…</button>`;
   h += fold("notes","Notes",rest.length,inner);
   if(q){
     if(S.archive && S.archive.length){ const am = archMatches(q,""); if(am.length) h += `<div class="s-label">Archive Evernote (${am.length})</div>` + am.slice(0,40).map(([n,i])=>`<button class="item" data-aid="${i}"><div class="t">${esc(n.t||"Sans titre")}</div><div class="s"><span class="d">${esc(fmtShort(n.u))}</span>${esc(n.f||"")}</div></button>`).join(""); }
-    else if(!S.archive) h += `<button class="more" data-act="searcharch">Chercher aussi dans l'archive Evernote…</button>`;
+    else if(!S.archive){ h += `<div class="more">Recherche dans l'archive Evernote…</div>`; if(!S._archLoading){ S._archLoading = true; loadArchive().then(() => { S._archLoading = false; if(S.q.trim()) renderSide(); }); } }
   } else {
     h += `<button class="item row ${S.main.kind==="archive"?"on":""}" data-go="archive">Archive Evernote <span class="n">${S.archCount||""}</span></button>`;
   }
