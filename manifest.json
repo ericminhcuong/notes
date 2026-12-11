@@ -4,11 +4,12 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f5f4f1",
-  "theme_color": "#9670f0",
+  "background_color": "#f6f3fd",
+  "theme_color": "#8a4afa",
   "lang": "fr",
   "icons": [
-    {"src": "chat-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "chat-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
     {"src": "chat-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
   ]
 }

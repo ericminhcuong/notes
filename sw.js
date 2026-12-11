@@ -1,6 +1,6 @@
 /* Garde l'app sur l'appareil pour qu'elle s'ouvre sans réseau. */
-const V = "mesnotes-v19";
-const FILES = ["./", "index.html", "app.js", "manifest.json", "chat-192.png", "chat-512.png", "apple-touch-icon.png"];
+const V = "mesnotes-v20";
+const FILES = ["./", "index.html", "app.js", "manifest.json", "chat-192.png", "chat-512.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(FILES.map(f => new Request(f, {cache: "reload"})))).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", e => {

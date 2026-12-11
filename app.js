@@ -94,7 +94,7 @@ $("#side").addEventListener("click", e => {
   const a = e.target.closest("[data-act]")?.dataset.act;
   if(a==="showmore"){ S.showAll += 200; renderSide(); return; }
   if(a==="searcharch"){ loadArchive().then(renderSide); return; }
-  const g = e.target.closest("[data-go]"); if(g){ const k=g.dataset.go; if(k==="codes") show({kind:"codes", id:special("codes","Codes").id}); else show({kind:k}); return; }
+  const g = e.target.closest("[data-go]"); if(g){ const k=g.dataset.go; if(k==="codes") show({kind:"codes", id:special("codes","Codes").id}); else { if(k==="graph"){ S.gnote = null; S.gterm = null; } show({kind:k}); } return; }
   const n = e.target.closest("[data-nid]"); if(n){ show({kind:"note", id:n.dataset.nid}); return; }
   const ar = e.target.closest("[data-aid]"); if(ar){ show({kind:"anote", idx:+ar.dataset.aid}); return; }
 });
@@ -120,16 +120,38 @@ function findAll(text, q){
   return out;
 }
 let HIT = {list:[], cur:0};
+/* liens dans le texte : adresses web, e-mails, [[notes]] et #tags deviennent cliquables */
+const RX_SPAN = /(\bhttps?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}»]|\bwww\.[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}»])|([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})|(\[\[[^\]\n]+\]\])|((?:^|(?<=[\s(]))#[\p{L}\p{N}_\-/]*\p{L}[\p{L}\p{N}_\-/]*)/giu;
+function spansOf(text){ const out = []; for(const m of text.matchAll(RX_SPAN)){ const a = m.index, b = a + m[0].length;
+  out.push(m[1] ? {a, b, cls:"u", href: /^www\./i.test(m[1]) ? "https://"+m[1] : m[1]} : m[2] ? {a, b, cls:"u", href:"mailto:"+m[2]} : m[3] ? {a, b, cls:"wl", note:m[3].slice(2,-2)} : {a, b, cls:"tg", tag:m[4].slice(1)}); } return out; }
+const spanAt = (text, pos) => spansOf(text).find(s => pos >= s.a && pos < s.b && !(pos === s.a && s.cls !== "u")) || null;
+function followSpan(sp){
+  if(sp.href){ window.open(sp.href, "_blank", "noopener"); $("#text")?.blur(); return; }
+  if(sp.note){ const n = findByTitle(sp.note); if(n){ commit(); show({kind:"note", id:n.id}); } else toast(`Pas de note « ${sp.note.split("|")[0]} »`); return; }
+  if(sp.tag){ commit(); openTerm("#"+fold(sp.tag)); }
+}
+let paintT = 0;
+const paintSoon = () => { if(paintT) return; paintT = requestAnimationFrame(() => { paintT = 0; paintHL(); }); };
+function paintHL(){
+  const t = $("#text"), hl = $("#hl"); if(!t || !hl) return;
+  const v = t.value, sp = spansOf(v), hits = HIT.list || [];
+  const cuts = new Set([0, v.length]); sp.forEach(s => { cuts.add(s.a); cuts.add(s.b); }); hits.forEach(([a,b]) => { cuts.add(a); cuts.add(b); });
+  const xs = [...cuts].sort((a,b)=>a-b); let h = "", si = 0;
+  for(let k=0; k<xs.length-1; k++){ const a = xs[k], b = xs[k+1]; if(a===b) continue;
+    while(si < sp.length && sp[si].b <= a) si++;
+    const s = sp[si] && sp[si].a <= a && b <= sp[si].b ? sp[si] : null;
+    const hi = hits.findIndex(([x,y]) => x <= a && b <= y);
+    let piece = esc(v.slice(a,b)); if(hi >= 0) piece = `<mark${hi===HIT.cur?' class="cur"':''}>${piece}</mark>`;
+    h += s ? `<span class="${s.cls}">${piece}</span>` : piece; }
+  hl.innerHTML = h + "\n";
+}
 function markHits(jump){
   const t = $("#text"), hl = $("#hl"); if(!t || !hl) return;
   const q = (S.q||"").trim();
   HIT.list = q ? findAll(t.value, q) : [];
-  if(!HIT.list.length){ hl.innerHTML = ""; renderHitBar(); return; }
   if(HIT.cur >= HIT.list.length) HIT.cur = 0;
-  let h = "", last = 0;
-  HIT.list.forEach(([a,b],k) => { h += esc(t.value.slice(last,a)) + `<mark${k===HIT.cur?' class="cur"':''}>` + esc(t.value.slice(a,b)) + "</mark>"; last = b; });
-  hl.innerHTML = h + esc(t.value.slice(last)) + "\n";
-  renderHitBar();
+  paintHL(); renderHitBar();
+  if(!HIT.list.length) return;
   if(jump) scrollToHit();
 }
 function scrollToHit(){
@@ -153,7 +175,9 @@ function grow(t){ t.style.height="auto"; t.style.height=Math.max(t.scrollHeight,
 function editor(n, editable=true){
   $("#page").innerHTML = `<div class="tw"><div class="hl" id="hl" aria-hidden="true"></div><textarea id="text" spellcheck="true" placeholder="Écris…" ${editable?"":"readonly"}>${esc(fullText(n))}</textarea></div><div class="links" id="links"></div>`;
   const t = $("#text"); grow(t);
-  if(editable) t.addEventListener("input", () => { grow(t); dirty = true; scheduleCommit(); if(HIT.list.length) markHits(false); });
+  if(editable) t.addEventListener("input", () => { grow(t); dirty = true; scheduleCommit(); if(HIT.list.length) markHits(false); else paintSoon(); });
+  t.addEventListener("click", e => { if(e.altKey || t.selectionStart !== t.selectionEnd) return; const sp = spanAt(t.value, t.selectionStart); if(sp){ e.preventDefault(); followSpan(sp); } });
+  paintHL();
   renderLinks();
   HIT = {list:[], cur:0};
   if((S.q||"").trim()) requestAnimationFrame(() => markHits(true)); else renderHitBar();
@@ -292,47 +316,81 @@ document.addEventListener("keydown", e => {
 
 const findByTitle = t => { t = t.split("|")[0].split("#")[0].trim().toLowerCase(); return plainNotes().find(n => (n.title||"").toLowerCase() === t); };
 
-/* ===== Liens entre les notes : #tags, [[liens]], titres cités et mots partagés (comme Obsidian) ===== */
-const STOP = new Set(("aussi autre autres avant avec avez avoir avons bien cela celle celles celui cette ceux chez comme comment dans depuis donc dont elle elles encore entre etre être fait faire faut font hors ici leur leurs lors mais même meme mieux moins nous notre nos pour plus peut peux pouvoir puis quand quel quelle quelles quels que qui quoi sans sera serait ses son sont sous suis tout tous toute toutes très tres trop une vers vous votre vos alors après apres assez avait avoir chaque chose choses ceci ainsi jamais rien deja déjà dire dit fois juste mettre peu pas parce pendant point pourquoi quelque quelques sinon soit tant tellement voir vraiment ça cest c'est qu'il qu'on qu'elle jusqu'à jusqu aujourd'hui aujourdhui demain hier matin soir lundi mardi mercredi jeudi vendredi samedi dimanche janvier fevrier février mars avril juin juillet aout août septembre octobre novembre decembre décembre heure heures jour jours semaine mois annee année ans bonjour merci cordialement salut bonne bonnes besoin envoyer avoir aller vais va allons etait était étaient sommes avez fera ferai pourra pourrait doit dois devrait veux veut voulons that this with from have your will what when there their they them about would could should just been were then than into also only some more very other which https http www com html gmail beaucoup deux trois quatre cinq durant moment moments temps date dates page pages titre texte test code prochaine prochain peut-on peut-etre peut-être euros mail mails entree entrée enlever ecrire écrire question questions appel appels nouvelles nouveau nouvelle nouveaux visite chose personne personnes partie premier premiere première dernier derniere dernière faudrait pourrait idee idée idees idées exemple lien liens envoi envoye envoyé semaines rendez-vous merci voila voilà suite debut début eric éric minh cuong castaing filename jpeg jpg png pdf heic source unknown untitled sans-titre email numero numéro telephone téléphone tel demander appeler appeller ieme gros fort haut cote côté lent main ".split(" ")).map(w=>w.normalize("NFD").replace(/[̀-ͯ]/g,"")));
-const fold = w => w.toLowerCase().replace(/\u2019/g,"'").normalize("NFD").replace(/[̀-ͯ]/g,"");
+/* ===== Liens entre les notes : #tags, [[liens]], titres cités, noms et mots partagés (comme Obsidian) ===== */
+const STOP = new Set(("aussi autre autres avant avec avez avoir avons bien cela celle celles celui cette ceux chez comme comment dans depuis donc dont elle elles encore entre etre être fait faire faut font hors ici leur leurs lors mais même meme mieux moins nous notre nos pour plus peut peux pouvoir puis quand quel quelle quelles quels que qui quoi sans sera serait ses son sont sous suis tout tous toute toutes très tres trop une vers vous votre vos alors après apres assez avait avoir chaque chose choses ceci ainsi jamais rien deja déjà dire dit fois juste mettre peu pas parce pendant point pourquoi quelque quelques sinon soit tant tellement voir vraiment ça cest c'est qu'il qu'on qu'elle jusqu'à jusqu aujourd'hui aujourdhui demain hier matin soir lundi mardi mercredi jeudi vendredi samedi dimanche janvier fevrier février mars avril juin juillet aout août septembre octobre novembre decembre décembre heure heures jour jours semaine mois annee année ans bonjour merci cordialement salut bonne bonnes besoin envoyer avoir aller vais va allons etait était étaient sommes avez fera ferai pourra pourrait doit dois devrait veux veut voulons that this with from have your will what when there their they them about would could should just been were then than into also only some more very other which https http www com html gmail beaucoup deux trois quatre cinq durant moment moments temps date dates page pages titre texte test code prochaine prochain peut-on peut-etre peut-être euros mail mails entree entrée enlever ecrire écrire question questions appel appels nouvelles nouveau nouvelle nouveaux visite chose personne personnes partie premier premiere première dernier derniere dernière faudrait pourrait idee idée idees idées exemple lien liens envoi envoye envoyé semaines rendez-vous merci voila voilà suite debut début eric éric minh cuong castaing filename jpeg jpg png pdf heic source unknown untitled sans-titre email numero numéro telephone téléphone tel demander appeler appeller ieme gros fort haut cote côté lent main les des une est pas sur par aux ces mes tes ont son sans the and for you are not but all can our was has its ses lui leur moi toi oui non ceux elle ils elles vos nos fin bon bien tres afin donc car ici plusieurs autour contre selon toujours souvent ensuite enfin cependant pourtant surtout notamment voici être etc etre dont puisque lorsque chez nouvelle note notes faire fait faites dois devons doivent mettre mis prendre pris donner donne donné voir vu savoir sais sait penser pense trouver trouve passer passe rester reste venir viens vient partir pars arriver arrive tenir tient sujet place cas genre type fois part bout lieu ligne lignes mot mots document documents fichier fichiers dossier dossiers version versions copie projet projets travail travaux équipe equipe prix total compte comptes mon ma ton ta salle saint new adresse sauvegarde mac downloads drive claude prod normalement exister jan ttc mets ferme sud tard petit chacun general generale manière maniere moitié moitie ancien relancer montrer passage forme".split(" ")).map(w=>w.normalize("NFD").replace(/[̀-ͯ]/g,"")));
+const fold = w => w.toLowerCase().replace(/’/g,"'").normalize("NFD").replace(/[̀-ͯ]/g,"");
+const PART = new Set(["de","du","des","la","le","d'","van","von","di","da","del","y"]);
+const isCap = w => /^\p{Lu}/u.test(w);
+const cleanRaw = s => s.replace(/https?:\/\/\S+|www\.\S+|\S+@\S+\.\S+/g," ").replace(/!\[\[[^\]]*\]\]/g," ");
+/* découpe un texte : mots simples (avec la part de majuscules hors début de phrase) et noms de deux ou trois mots */
+function wordsOf(raw, withNames){
+  const counts = new Map(), caps = new Map(), forms = new Map(), names = new Map(), nforms = new Map();
+  let run = [];      // suite de mots à majuscule séparés par un simple espace (particules permises) : un nom composé
+  const flush = () => {
+    if(withNames && run.length >= 2){
+      let ws = run.slice(); while(ws.length && (PART.has(fold(ws[0].w)) || STOP.has(fold(ws[0].w)))) ws.shift();
+      while(ws.length && (PART.has(fold(ws[ws.length-1].w)) || STOP.has(fold(ws[ws.length-1].w)))) ws.pop();
+      if(ws.length >= 2 && ws.filter(x=>!x.part).length >= 2 && ws.filter(x=>!x.part).length <= 3 && run.filter(x=>!x.part).length <= 3){
+        const label = ws.map(x=>x.w).join(" "), f = fold(label);
+        names.set(f, (names.get(f)||0)+1); const fm = nforms.get(f) || new Map(); fm.set(label,(fm.get(label)||0)+1); nforms.set(f, fm); }
+    }
+    run = [];
+  };
+  let last = 0;
+  for(const m of raw.matchAll(/[\p{L}][\p{L}\p{N}'’-]*/gu)){
+    const gap = raw.slice(last, m.index); last = m.index + m[0].length;
+    const start = m.index === 0 || /([.!?:;…]|\n)[\s\-*>#\d.)\[\]]*$/.test(gap);
+    const w = m[0].replace(/^[ldjmnstc]['’]/i,"").replace(/['’-]+$/,"");
+    const f = fold(w), cap = isCap(w);
+    if(cap && w.length >= 2){ if(run.length && gap === " ") run.push({w, start}); else { flush(); run.push({w, start}); } }
+    else if(run.length && gap === " " && PART.has(f)) run.push({w, start:false, part:true});
+    else flush();
+    if(w.length < 3 || (w.length === 3 && !cap) || STOP.has(f) || /\d/.test(w)) continue;
+    counts.set(f, (counts.get(f)||0) + 1);
+    if(cap && !start) caps.set(f, (caps.get(f)||0) + 1);
+    const fm = forms.get(f) || new Map(); fm.set(w, (fm.get(w)||0)+1); forms.set(f, fm);
+  }
+  flush();
+  return {counts, caps, forms, names, nforms};
+}
+const best = (fm, name) => [...fm].sort((a,b)=>(name ? isCap(b[0]) - isCap(a[0]) : 0) || b[1]-a[1])[0][0];
 let GD = null;
 function graphData(){
   const ns = plainNotes();
   const sig = ns.length + ":" + ns.reduce((a,n)=>a + (n.updated||0) % 1e7, 0);
   if(GD && GD.sig === sig) return GD;
   const docs = ns.map(n => {
-    const raw = fullText(n).replace(/^---\n[\s\S]*?\n---\n?/, m => m.replace(/[:\-\[\],]/g," "))   // garde les tags du front-matter
-      .replace(/https?:\/\/\S+|\S+@\S+\.\S+/g," ");
-    const tags = new Set([...raw.matchAll(/(?:^|[\s(])#([\p{L}\p{N}_\-/]*\p{L}[\p{L}\p{N}_\-/]*)/gu)].map(m=>fold(m[1])));
-    const wl = new Set([...raw.matchAll(/\[\[([^\]|#]+)/g)].map(m=>fold(m[1].trim())));
-    const counts = new Map(), forms = new Map();
-    for(const m of raw.matchAll(/[\p{L}][\p{L}'’-]{3,}/gu)){
-      let w = m[0].replace(/^[ldjmnst]['’]/i,"").replace(/['’-]+$/,""); if(w.length < 4) continue;
-      const f = fold(w); if(STOP.has(f)) continue;
-      counts.set(f, (counts.get(f)||0) + 1);
-      const fm = forms.get(f) || new Map(); fm.set(w, (fm.get(w)||0)+1); forms.set(f, fm);
-    }
-    return {n, id:n.id, title:n.title||"Sans titre", ft:fold(n.title||""), text:fold(raw), tags, wl, counts, forms};
+    const raw0 = fullText(n).replace(/^---\n[\s\S]*?\n---\n?/, m => m.replace(/[:\-\[\],]/g," "));   // garde les tags du front-matter
+    const tags = new Set([...raw0.matchAll(/(?:^|[\s(])#([\p{L}\p{N}_\-/]*\p{L}[\p{L}\p{N}_\-/]*)/gu)].map(m=>fold(m[1])));
+    const wl = new Set([...raw0.matchAll(/\[\[([^\]|#]+)/g)].map(m=>fold(m[1].trim())));
+    const raw = cleanRaw(raw0).replace(/(?:^|[\s(])#[\p{L}\p{N}_\-/]+/gu, " ");
+    return {n, id:n.id, title:n.title||"Sans titre", ft:fold(n.title||""), text:fold(raw), tags, wl, ...wordsOf(raw, true)};
   });
-  const N = docs.length, df = new Map();
-  docs.forEach(d => d.counts.forEach((_,w) => df.set(w, (df.get(w)||0)+1)));
-  const maxDf = Math.max(3, Math.round(N*0.25));
-  const terms = new Map();   // clé -> {key,label,tag,ids:Set}
-  const addTerm = (key, label, tag, id) => { let t = terms.get(key); if(!t) terms.set(key, t = {key, label, tag, ids:new Set()}); t.ids.add(id); };
-  const bestForm = (d, w) => [...d.forms.get(w)].sort((a,b)=>b[1]-a[1])[0][0];
+  const N = docs.length || 1, df = new Map(), ndf = new Map(), capAll = new Map(), cntAll = new Map();
+  docs.forEach(d => { d.counts.forEach((c,w) => { df.set(w,(df.get(w)||0)+1); cntAll.set(w,(cntAll.get(w)||0)+c); });
+    d.caps.forEach((c,w) => capAll.set(w,(capAll.get(w)||0)+c)); d.names.forEach((_,k) => ndf.set(k,(ndf.get(k)||0)+1)); });
+  const isName = w => (capAll.get(w)||0) >= Math.max(1, .5*(cntAll.get(w)||1));
+  const maxDf = Math.max(3, Math.round(N*0.3)), maxNameDf = Math.max(4, Math.round(N*0.45));
+  const terms = new Map();   // clé -> {key,label,kind:"tag"|"name"|"word",ids:Set}
+  const addTerm = (key, label, kind, id) => { let t = terms.get(key); if(!t) terms.set(key, t = {key, label, kind, tag:kind==="tag", ids:new Set()}); t.ids.add(id); };
   docs.forEach(d => {
-    d.tags.forEach(t => addTerm("#"+t, "#"+t, true, d.id));
+    d.tags.forEach(t => addTerm("#"+t, "#"+t, "tag", d.id));
+    // noms composés (Marine Relinger, Théâtre du Châtelet…) : gardés dès qu'ils reviennent dans deux notes
+    d.names.forEach((_,k) => { const x = ndf.get(k); if(x >= 2 && x <= maxNameDf) addTerm("~"+k, k, "name", d.id); });
     const tot = [...d.counts.values()].reduce((a,b)=>a+b,0) || 1;
-    [...d.counts].filter(([w]) => { const x = df.get(w); return x >= 2 && x <= maxDf; })
-      .map(([w,c]) => { const cap = /^\p{Lu}/u.test(bestForm(d,w)) ? 1.6 : 1; return [w, (c/tot) * Math.log(N/df.get(w)) * cap]; })
-      .sort((a,b)=>b[1]-a[1]).slice(0, 6)
-      .forEach(([w]) => addTerm(w, bestForm(d,w), false, d.id));
+    const scored = [...d.counts].filter(([w]) => { const x = df.get(w); return x >= 2 && x <= (isName(w) ? maxNameDf : maxDf); })
+      .map(([w,c]) => [w, (c/tot) * Math.log(1 + N/df.get(w)) * (isName(w) ? 2.2 : 1)]).sort((a,b)=>b[1]-a[1]);
+    scored.slice(0, 12).forEach(([w]) => addTerm(w, w, isName(w) ? "name" : "word", d.id));
+    scored.filter(([w]) => isName(w)).forEach(([w]) => addTerm(w, w, "name", d.id));   // tous les noms propres partagés
   });
   // libellé : la graphie la plus fréquente toutes notes confondues
-  terms.forEach(t => { if(t.tag) return; const all = new Map(); docs.forEach(d => { const fm = d.forms.get(t.key); if(fm) fm.forEach((c,f)=>all.set(f,(all.get(f)||0)+c)); }); if(all.size) t.label = [...all].sort((a,b)=>b[1]-a[1])[0][0]; });
+  terms.forEach(t => { if(t.kind==="tag") return; const all = new Map(); docs.forEach(d => { const fm = t.key[0]==="~" ? d.nforms.get(t.key.slice(1)) : d.forms.get(t.key); if(fm) fm.forEach((c,f)=>all.set(f,(all.get(f)||0)+c)); }); if(all.size) t.label = best(all, t.kind==="name"); });
   [...terms].forEach(([k,t]) => { if(t.ids.size < 2) terms.delete(k); });   // un mot ne relie que s'il touche au moins deux notes
+  // un nom simple déjà couvert par un nom composé (Relinger dans Marine Relinger) ne fait pas doublon
+  const multi = [...terms.values()].filter(t => t.key[0]==="~");
+  [...terms].forEach(([k,t]) => { if(k[0]==="~" || t.kind==="tag") return; if(multi.some(m => m.key.slice(1).split(/[\s-]+/).includes(k) && [...t.ids].every(id=>m.ids.has(id)))) terms.delete(k); });
   // liens entre notes : [[lien]] et titre d'une autre note cité dans le texte
-  const titled = docs.filter(d => d.ft.length >= 3 && !/^sans titre|^\d[\d\s\-\/.]*$/.test(d.ft) && !STOP.has(d.ft) && d.ft.length <= 60);
+  const titled = docs.filter(d => d.ft.length >= 3 && !/^sans titre|^nouvelle note|^\d[\d\s\-\/.]*$/.test(d.ft) && !STOP.has(d.ft) && d.ft.length <= 60);
   const pairs = new Set();
   docs.forEach(d => {
     titled.forEach(o => { if(o === d) return;
@@ -346,7 +404,8 @@ function graphData(){
 function noteLinks(id){
   const g = graphData(), out = new Set(), back = new Set();
   g.links.forEach(([a,b]) => { if(a===id) out.add(b); if(b===id) back.add(a); });
-  const words = [...g.terms.values()].filter(t => t.ids.has(id)).sort((a,b)=>(b.tag-a.tag) || (b.ids.size-a.ids.size));
+  const rank = {tag:0, name:1, word:2};
+  const words = [...g.terms.values()].filter(t => t.ids.has(id)).sort((a,b)=>(rank[a.kind]-rank[b.kind]) || (b.ids.size-a.ids.size));
   return {out, back, words};
 }
 
@@ -354,21 +413,25 @@ function noteLinks(id){
 function renderLinks(){
   const el = $("#links"), t = $("#text"); if(!el || !t) return;
   const n = S.notes[S.main.id];
+  if(!n || n.kind!=="note" || S.main.kind!=="note"){ el.innerHTML = ""; return; }
   const wl = [...new Set([...t.value.matchAll(/\[\[([^\]]+)\]\]/g)].map(m=>m[1]))].map(l=>findByTitle(l)).filter(Boolean);
-  if(!n || n.kind!=="note"){ el.innerHTML = ""; return; }
   const {out, back, words} = noteLinks(n.id);
   wl.forEach(x => out.add(x.id));
   const rel = [...new Set([...out, ...back])].filter(id => id!==n.id && S.notes[id] && !S.notes[id].deleted);
   let h = "";
   if(rel.length) h += `<div class="lk"><span>Notes liées</span>${rel.map(id=>`<button data-open="${esc(id)}">${esc(S.notes[id].title||"Sans titre")}</button>`).join("")}</div>`;
-  if(words.length) h += `<div class="lk"><span>Mots</span>${words.slice(0,14).map(w=>`<button class="wd ${w.tag?"tag":""}" data-term="${esc(w.key)}">${esc(w.label)} <i>${w.ids.size}</i></button>`).join("")}</div>`;
+  if(words.length) h += `<div class="lk"><span>Mots</span>${words.slice(0,20).map(w=>`<button class="wd ${w.kind}" data-term="${esc(w.key)}">${esc(w.label)} <i>${w.ids.size}</i></button>`).join("")}</div>`;
+  if(rel.length || words.length) h += `<div class="lk"><span></span><button data-act="lgraph">Voir le graphe de cette note</button></div>`;
   el.innerHTML = h;
 }
 
 /* ===== Vue Graphe / Nuage ===== */
-S.gview = "graph"; S.gterm = null; S.gscope = "notes";
+S.gview = "graph"; S.gterm = null; S.gscope = "notes"; S.gnote = null;
+let GF = {note:true, word:true, name:true, tag:true, orph:false, q:""}; try{ Object.assign(GF, JSON.parse(localStorage.getItem("mn.gf")||"{}"), {q:""}); }catch(_){}
+const saveGF = () => { try{ localStorage.setItem("mn.gf", JSON.stringify({...GF, q:""})); }catch(_){} };
 let GS = null;   // simulation en cours
 let AG = null;   // graphe de l'archive Evernote (calculé une fois, gardé sur l'appareil)
+const POS = new Map();   // positions gardées d'un affichage à l'autre
 const curData = () => S.gscope==="archive" ? AG : graphData();
 
 /* Archive Evernote : mots caractéristiques de chaque note, puis réseau des mots qui reviennent ensemble */
@@ -376,61 +439,78 @@ async function archGraph(progress){
   await loadArchive(); const A = S.archive || []; const mod = (await kvGet("archMod")) || String(A.length);
   if(AG && AG.mod === mod) return AG;
   const c = await kvGet("archGraph");
-  if(c && c.v === 3 && c.mod === mod){ AG = {mod, archive:true, terms:new Map(c.terms.map(([key,label,ids]) => [key, {key, label, tag:false, ids:new Set(ids)}])), edges:c.edges, n:A.length}; return AG; }
-  const N = A.length, df = new Map(), per = new Array(N), forms = new Map();
+  if(c && c.v === 4 && c.mod === mod){ AG = {mod, archive:true, terms:new Map(c.terms.map(([key,label,ids,kind]) => [key, {key, label, kind, tag:false, ids:new Set(ids)}])), edges:c.edges, n:A.length}; return AG; }
+  const N = A.length, df = new Map(), per = new Array(N), forms = new Map(), capAll = new Map(), cntAll = new Map();
   for(let i=0; i<N; i++){
-    const n = A[i], raw = ((n.t||"") + "\n" + (n.b||"")).slice(0, 20000).replace(/https?:\/\/\S+|\S+@\S+\.\S+/g," ");
-    const counts = new Map();
-    for(const m of raw.matchAll(/[\p{L}][\p{L}'’-]{3,}/gu)){
-      let w = m[0].replace(/^[ldjmnst]['’]/i,"").replace(/['’-]+$/,""); if(w.length < 4) continue;
-      const f = fold(w); if(STOP.has(f)) continue;
-      counts.set(f, (counts.get(f)||0) + 1); const k = f + "\u0001" + w; forms.set(k, (forms.get(k)||0) + 1);
-    }
-    per[i] = counts; counts.forEach((_,w) => df.set(w, (df.get(w)||0) + 1));
+    const n = A[i], raw = cleanRaw(((n.t||"") + "\n" + (n.b||"")).slice(0, 20000));
+    const {counts, caps, forms:fm} = wordsOf(raw, false);
+    per[i] = counts; counts.forEach((c,w) => { df.set(w, (df.get(w)||0) + 1); cntAll.set(w,(cntAll.get(w)||0)+c); });
+    caps.forEach((c,w) => capAll.set(w,(capAll.get(w)||0)+c));
+    fm.forEach((m,f) => m.forEach((c,w) => { const k = f + "\u0001" + w; forms.set(k, (forms.get(k)||0) + c); }));
     if(i % 250 === 0){ progress && progress(i/N); await sleep(0); }
   }
+  const isName = w => (capAll.get(w)||0) >= Math.max(2, .55*(cntAll.get(w)||1));
   const maxDf = Math.max(5, N*0.06), top = new Array(N), weight = new Map();
   for(let i=0; i<N; i++){
     const counts = per[i]; let tot = 0; counts.forEach(c => tot += c); tot = tot || 1;
-    const best = [];
-    counts.forEach((c,w) => { const x = df.get(w); if(x < 3 || x > maxDf) return; best.push([w, (c/tot) * Math.log(N/x)]); });
-    best.sort((a,b)=>b[1]-a[1]); top[i] = best.slice(0, 6).map(x=>x[0]);
+    const bestW = [];
+    counts.forEach((c,w) => { const x = df.get(w); if(x < 3 || x > maxDf) return; bestW.push([w, (c/tot) * Math.log(N/x) * (isName(w) ? 1.8 : 1)]); });
+    bestW.sort((a,b)=>b[1]-a[1]); top[i] = bestW.slice(0, 8).map(x=>x[0]);
     top[i].forEach(w => weight.set(w, (weight.get(w)||0) + 1)); per[i] = null;
   }
-  const kept = [...weight].filter(([,c]) => c >= 3).sort((a,b)=>b[1]-a[1]).slice(0, 240).map(x=>x[0]);
+  const kept = [...weight].filter(([,c]) => c >= 3).sort((a,b)=>b[1]-a[1]).slice(0, 400).map(x=>x[0]);
   const keep = new Set(kept), terms = new Map(), label = new Map();
   forms.forEach((c,k) => { const [f,w] = k.split("\u0001"); if(!keep.has(f)) return; const b = label.get(f); if(!b || c > b[1]) label.set(f, [w,c]); });
-  kept.forEach(w => terms.set(w, {key:w, label:(label.get(w)||[w])[0], tag:false, ids:new Set()}));
+  kept.forEach(w => terms.set(w, {key:w, label:(label.get(w)||[w])[0], kind:isName(w)?"name":"word", tag:false, ids:new Set()}));
   const co = new Map();
   top.forEach((ws, i) => { const k = ws.filter(w => keep.has(w)); k.forEach(w => terms.get(w).ids.add(i));
     for(let a=0; a<k.length; a++) for(let b=a+1; b<k.length; b++){ const key = k[a] < k[b] ? k[a]+"\u0001"+k[b] : k[b]+"\u0001"+k[a]; co.set(key, (co.get(key)||0) + 1); } });
   const byTerm = new Map(); co.forEach((c,key) => { if(c < 2) return; const [a,b] = key.split("\u0001"); [a,b].forEach(t => { if(!byTerm.has(t)) byTerm.set(t, []); byTerm.get(t).push([key,c]); }); });
-  const ek = new Set(); byTerm.forEach(list => list.sort((x,y)=>y[1]-x[1]).slice(0, 4).forEach(([key]) => ek.add(key)));
+  const ek = new Set(); byTerm.forEach(list => list.sort((x,y)=>y[1]-x[1]).slice(0, 5).forEach(([key]) => ek.add(key)));
   const edges = [...ek].map(key => { const [a,b] = key.split("\u0001"); return [a, b, co.get(key)]; });
   AG = {mod, archive:true, terms, edges, n:N};
-  kvSet("archGraph", {v:3, mod, terms:[...terms.values()].map(t => [t.key, t.label, [...t.ids]]), edges}).catch(()=>{});
+  kvSet("archGraph", {v:4, mod, terms:[...terms.values()].map(t => [t.key, t.label, [...t.ids], t.kind]), edges}).catch(()=>{});
   return AG;
 }
 
-/* modèles pour le dessin : nœuds + liens */
+/* modèles pour le dessin : nœuds + liens, puis filtres (types, notes isolées, recherche, graphe local) */
 function notesModel(g){
   const nodes = [], edges = [];
   g.docs.forEach(d => nodes.push({key:"n:"+d.id, type:"note", id:d.id, label:d.title}));
-  g.terms.forEach(t => nodes.push({key:"t:"+t.key, type:"term", term:t.key, label:t.label, tag:t.tag, w:t.ids.size}));
-  g.terms.forEach(t => t.ids.forEach(id => edges.push(["n:"+id, "t:"+t.key, 60])));
-  g.links.forEach(([a,b]) => edges.push(["n:"+a, "n:"+b, 80]));
+  g.terms.forEach(t => nodes.push({key:"t:"+t.key, type:"term", term:t.key, label:t.label, kind:t.kind, w:t.ids.size}));
+  g.terms.forEach(t => t.ids.forEach(id => edges.push(["n:"+id, "t:"+t.key, 55])));
+  g.links.forEach(([a,b]) => edges.push(["n:"+a, "n:"+b, 70]));
   return {nodes, edges};
 }
 function archModel(ag){
-  const nodes = [...ag.terms.values()].map(t => ({key:"t:"+t.key, type:"term", term:t.key, label:t.label, w:t.ids.size}));
-  const edges = ag.edges.map(([a,b]) => ["t:"+a, "t:"+b, 90]);
+  const nodes = [...ag.terms.values()].map(t => ({key:"t:"+t.key, type:"term", term:t.key, label:t.label, kind:t.kind, w:t.ids.size}));
+  const edges = ag.edges.map(([a,b]) => ["t:"+a, "t:"+b, 80]);
   return {nodes, edges};
+}
+function filterModel(m){
+  const typeOk = o => o.type==="note" ? GF.note : GF[o.kind] !== false;
+  let keep = new Set(m.nodes.filter(typeOk).map(o=>o.key));
+  if(S.gscope==="notes" && S.gnote){   // graphe local : la note, ses mots et les notes voisines
+    const adj = new Map(); m.edges.forEach(([a,b]) => { if(!keep.has(a)||!keep.has(b)) return; (adj.get(a)||adj.set(a,[]).get(a)).push(b); (adj.get(b)||adj.set(b,[]).get(b)).push(a); });
+    const start = "n:"+S.gnote, seen = new Set([start]); let front = [start];
+    for(let d=0; d<2; d++){ const nx = []; front.forEach(k => (adj.get(k)||[]).forEach(j => { if(!seen.has(j)){ seen.add(j); nx.push(j); } })); front = nx; }
+    keep = seen;
+  }
+  const q = sfold(GF.q.trim());
+  if(q){ const hitK = new Set(m.nodes.filter(o => keep.has(o.key) && sfold(o.label).includes(q)).map(o=>o.key)); const k2 = new Set(hitK);
+    m.edges.forEach(([a,b]) => { if(hitK.has(a) && keep.has(b)) k2.add(b); if(hitK.has(b) && keep.has(a)) k2.add(a); }); keep = k2; }
+  let edges = m.edges.filter(([a,b]) => keep.has(a) && keep.has(b));
+  if(!GF.orph && !S.gnote){ const deg = new Set(); edges.forEach(([a,b]) => { deg.add(a); deg.add(b); }); keep = new Set([...keep].filter(k => deg.has(k))); }
+  return {nodes:m.nodes.filter(o => keep.has(o.key)), edges};
 }
 
 async function renderGraph(){
   $("#bar").innerHTML = `${backBtn}<span class="when"></span>`;
   const chip = (attr, val, cur, txt) => `<button class="chip" data-${attr}="${val}" aria-pressed="${cur===val}">${txt}</button>`;
-  const top = note => `<div class="gtop"><div class="chips">${chip("gscope","notes",S.gscope,"Mes notes")}${chip("gscope","archive",S.gscope,"Archive Evernote")}</div><div class="chips">${chip("gview","graph",S.gview,"Graphe")}${chip("gview","cloud",S.gview,"Nuage de mots")}</div><span class="gnote">${note}</span></div>`;
+  const leg = (k, txt) => `<button class="chip lg ${k}" data-gf="${k}" aria-pressed="${GF[k]!==false}"><i></i>${txt}</button>`;
+  const local = S.gscope==="notes" && S.gnote && S.notes[S.gnote];
+  const top = note => `<div class="gtop"><div class="chips">${chip("gscope","notes",S.gscope,"Mes notes")}${chip("gscope","archive",S.gscope,"Archive Evernote")}</div><div class="chips">${chip("gview","graph",S.gview,"Graphe")}${chip("gview","cloud",S.gview,"Nuage de mots")}</div>${local?`<button class="chip" data-act="glocalx" aria-pressed="true">Note : ${esc(S.notes[S.gnote].title||"Sans titre")} ×</button>`:""}<span class="gnote">${note}</span></div>
+    <div class="gtop">${S.gscope==="notes"?leg("note","Notes"):""}${leg("name","Noms")}${leg("word","Mots")}${S.gscope==="notes"?leg("tag","#tags"):""}${S.gscope==="notes"&&!local?`<button class="chip" data-gf="orph" aria-pressed="${!!GF.orph}">Notes isolées</button>`:""}<input class="gq" id="gq" type="search" placeholder="Filtrer…" value="${esc(GF.q)}"></div>`;
   if(S.gscope==="archive" && !(AG && AG.mod === ((await kvGet("archMod")) || String((S.archive||[]).length)) )){
     stopGraph();
     $("#page").innerHTML = top("") + `<div class="empty" id="gwait">Lecture de l'archive Evernote…</div>`;
@@ -440,22 +520,26 @@ async function renderGraph(){
     if(S.main.kind !== "graph" || S.gscope !== "archive") return;
   }
   const D = curData();
-  const info = S.gscope==="archive" ? `${D.n} notes · ${D.terms.size} mots · ${D.edges.length} liens entre mots` : `${D.docs.length} notes · ${D.terms.size} mots · ${D.links.length} liens`;
-  $("#page").innerHTML = top(info) + (S.gview==="graph" ? `<div class="gwrap"><canvas id="gcv"></canvas></div>` : `<div class="cloud" id="cloud"></div>`) + `<div id="gpanel"></div>`;
-  if(S.gview==="graph") startGraph(S.gscope==="archive" ? archModel(D) : notesModel(D)); else { stopGraph(); renderCloud(D); }
+  const nNames = [...D.terms.values()].filter(t=>t.kind==="name").length;
+  const info = S.gscope==="archive" ? `${D.n} notes · ${D.terms.size} mots dont ${nNames} noms · ${D.edges.length} liens` : `${D.docs.length} notes · ${D.terms.size} mots dont ${nNames} noms · ${D.links.length} liens directs`;
+  $("#page").innerHTML = top(info) + (S.gview==="graph" ? `<div class="gwrap"><canvas id="gcv"></canvas><div class="gzoom"><button data-gz="1" aria-label="Zoomer">+</button><button data-gz="-1" aria-label="Dézoomer">−</button><button data-gz="0" aria-label="Recentrer">⤢</button></div></div>` : `<div class="cloud" id="cloud"></div>`) + `<div id="gpanel"></div>`;
+  const gq = $("#gq"); gq.addEventListener("input", () => { clearTimeout(gq._t); gq._t = setTimeout(() => { GF.q = gq.value; if(S.gview==="graph") startGraph(filterModel(S.gscope==="archive" ? archModel(D) : notesModel(D))); else renderCloud(D); }, 200); });
+  if(S.gview==="graph") startGraph(filterModel(S.gscope==="archive" ? archModel(D) : notesModel(D))); else { stopGraph(); renderCloud(D); }
   renderGPanel();
 }
 function renderCloud(D){
-  const ts = [...D.terms.values()]; if(!ts.length){ $("#cloud").innerHTML = `<div class="empty">Pas encore assez de notes reliées.</div>`; return; }
+  const q = sfold(GF.q.trim());
+  const ts = [...D.terms.values()].filter(t => GF[t.kind] !== false && (!q || sfold(t.label).includes(q)));
+  if(!ts.length){ $("#cloud").innerHTML = `<div class="empty">Pas de mot à montrer.</div>`; return; }
   const mx = Math.max(...ts.map(t=>t.ids.size)), mn = Math.min(...ts.map(t=>t.ids.size));
   ts.sort((a,b)=>a.label.localeCompare(b.label,"fr",{sensitivity:"base"}));
   $("#cloud").innerHTML = ts.map(t => { const r = mx>mn ? (t.ids.size-mn)/(mx-mn) : .5;
-    return `<button class="cw ${t.tag?"tag":""} ${S.gterm===t.key?"on":""}" data-term="${esc(t.key)}" style="font-size:${(13+Math.sqrt(r)*20).toFixed(1)}px;opacity:${(.55+r*.45).toFixed(2)}">${esc(t.label)}</button>`; }).join(" ");
+    return `<button class="cw ${t.kind} ${S.gterm===t.key?"on":""}" data-term="${esc(t.key)}" style="font-size:${(13+Math.sqrt(r)*22).toFixed(1)}px;opacity:${(.6+r*.4).toFixed(2)}">${esc(t.label)}</button>`; }).join(" ");
 }
 function renderGPanel(){
   const p = $("#gpanel"); if(!p) return;
   const D = curData(), t = D && S.gterm && D.terms.get(S.gterm);
-  if(!t){ p.innerHTML = `<div class="hint">${S.gview==="graph" ? (S.gscope==="archive" ? "Chaque point est un mot qui revient dans tes notes Evernote ; deux mots sont reliés quand ils reviennent souvent dans les mêmes notes. Touche un mot pour voir ses notes." : "Touche un mot pour voir les notes qu'il relie, touche une note pour l'ouvrir.") + " Fais glisser pour déplacer, pince ou molette pour zoomer." : "Plus un mot est gros, plus il relie de notes. Touche un mot pour voir ses notes."}</div>`; return; }
+  if(!t){ p.innerHTML = `<div class="hint">${S.gview==="graph" ? (S.gscope==="archive" ? "Chaque point est un mot ou un nom qui revient dans tes notes Evernote ; deux points sont reliés quand ils reviennent souvent ensemble. Touche un point pour voir ses notes." : "Points gris : tes notes. Points de couleur : les noms, les mots et les #tags qui les relient. Survole ou touche un point pour voir ses voisins, touche une note pour l'ouvrir.") + " Glisse pour te déplacer, pince ou molette pour zoomer : les titres apparaissent en zoomant." : "Plus un mot est gros, plus il relie de notes. Touche un mot pour voir ses notes."}</div>`; return; }
   if(S.gscope==="archive"){
     const A = S.archive || [], ids = [...t.ids].filter(i=>A[i]).sort((a,b)=>(A[b].u||0)-(A[a].u||0));
     p.innerHTML = `<h3>${esc(t.label)} <span>${ids.length} notes Evernote</span></h3>` + ids.slice(0,200).map(i=>{ const n=A[i]; return `<button class="arow" data-aid="${i}"><div class="t">${esc(n.t||"Sans titre")}</div><div class="s">${esc(fmtShort(n.u))} · ${esc(n.f||"")} — ${esc((n.b||"").replace(/\s+/g," ").slice(0,100))}</div></button>`; }).join("");
@@ -464,78 +548,100 @@ function renderGPanel(){
   const ids = [...t.ids].filter(id=>S.notes[id]).sort((a,b)=>S.notes[b].updated-S.notes[a].updated);
   p.innerHTML = `<h3>${esc(t.label)} <span>${ids.length} notes</span></h3>` + ids.map(id=>{ const n=S.notes[id]; return `<button class="arow" data-open="${esc(id)}"><div class="t">${esc(n.title||"Sans titre")}</div><div class="s">${esc(fmtShort(n.updated))} — ${esc(snippet(n))}</div></button>`; }).join("");
 }
-function stopGraph(){ if(GS){ cancelAnimationFrame(GS.raf); GS.ro && GS.ro.disconnect(); GS = null; } }
+function stopGraph(){ if(GS){ cancelAnimationFrame(GS.raf); GS.ro && GS.ro.disconnect(); GS.nodes.forEach(o => POS.set(o.key, [o.x, o.y])); GS = null; } }
 function startGraph(model){
   stopGraph();
-  const cv = $("#gcv"), ctx = cv.getContext("2d");
-  const nodes = [], idx = new Map();
-  model.nodes.forEach(o => { o.x = (Math.random()-.5)*400; o.y = (Math.random()-.5)*400; o.vx = 0; o.vy = 0; o.nb = new Set(); idx.set(o.key, nodes.length); nodes.push(o); });
+  const cv = $("#gcv"); if(!cv) return; const ctx = cv.getContext("2d");
+  const nodes = [], idx = new Map(); let known = 0;
+  model.nodes.forEach(o => { o = {...o}; const p = POS.get(o.key); if(p){ o.x = p[0]; o.y = p[1]; known++; } else { o.x = (Math.random()-.5)*500; o.y = (Math.random()-.5)*500; }
+    o.vx = 0; o.vy = 0; o.nb = new Set(); o.fa = 1; o.la = 0; idx.set(o.key, nodes.length); nodes.push(o); });
   const edges = [];
   model.edges.forEach(([a,b,len]) => { const i=idx.get(a), j=idx.get(b); if(i==null||j==null||i===j) return; edges.push([i,j,len]); nodes[i].nb.add(j); nodes[j].nb.add(i); });
-  const maxW = Math.max(1, ...nodes.filter(o=>o.type==="term").map(o=>o.w));
-  nodes.forEach(o => { if(o.type==="term") o.rel = o.w/maxW; });
-  nodes.forEach(o => o.r = o.type==="term" ? 3.5 + Math.sqrt(o.rel)*9 : 3.2 + Math.min(4, o.nb.size*.5));
-  const st = GS = {nodes, edges, view:{x:0,y:0,k:1}, alpha:1, hover:-1, drag:null, raf:0, ptrs:new Map()};
+  const maxW = Math.max(1, ...nodes.filter(o=>o.type==="term").map(o=>o.w)), maxD = Math.max(1, ...nodes.map(o=>o.nb.size));
+  nodes.forEach(o => { o.rel = o.type==="term" ? o.w/maxW : o.nb.size/maxD; o.r = o.type==="term" ? 3.2 + Math.sqrt(o.rel)*8 : 3 + Math.min(9, Math.sqrt(o.nb.size)*1.5); });
+  const st = GS = {nodes, edges, view:{x:0,y:0,k:1}, alpha:1, hover:-1, drag:null, raf:0, ptrs:new Map(), dirty:true};
   const tick = () => {
     const n = nodes.length, a = st.alpha;
-    for(let i=0;i<n;i++){ const p=nodes[i]; for(let j=i+1;j<n;j++){ const q=nodes[j]; let dx=p.x-q.x, dy=p.y-q.y, d2=dx*dx+dy*dy||.01; if(d2>250000) continue; const f=1400*a/d2; dx*=f; dy*=f; p.vx+=dx; p.vy+=dy; q.vx-=dx; q.vy-=dy; } }
-    for(const [i,j,len] of edges){ const p=nodes[i], q=nodes[j]; const dx=q.x-p.x, dy=q.y-p.y, d=Math.sqrt(dx*dx+dy*dy)||.01, f=(d-len)/d*.06*a; p.vx+=dx*f; p.vy+=dy*f; q.vx-=dx*f; q.vy-=dy*f; }
-    for(const p of nodes){ p.vx -= p.x*.008*a; p.vy -= p.y*.008*a; if(p===st.drag) { p.vx=p.vy=0; continue; } p.vx*=.6; p.vy*=.6; p.x+=p.vx; p.y+=p.vy; }
+    for(let i=0;i<n;i++){ const p=nodes[i]; for(let j=i+1;j<n;j++){ const q=nodes[j]; let dx=p.x-q.x, dy=p.y-q.y, d2=dx*dx+dy*dy||.01; if(d2>360000) continue; const f=1600*a/d2; dx*=f; dy*=f; p.vx+=dx; p.vy+=dy; q.vx-=dx; q.vy-=dy; } }
+    for(const [i,j,len] of edges){ const p=nodes[i], q=nodes[j]; const dx=q.x-p.x, dy=q.y-p.y, d=Math.sqrt(dx*dx+dy*dy)||.01, f=(d-len)/d*.05*a; p.vx+=dx*f; p.vy+=dy*f; q.vx-=dx*f; q.vy-=dy*f; }
+    for(const p of nodes){ p.vx -= p.x*.006*a; p.vy -= p.y*.006*a; if(p===st.drag) { p.vx=p.vy=0; continue; } p.vx*=.6; p.vy*=.6; p.x+=p.vx; p.y+=p.vy; }
   };
-  for(let i=0;i<220;i++){ tick(); st.alpha = Math.max(.08, st.alpha*.985); }
+  const pre = known > nodes.length*.8 ? 30 : 260; st.alpha = known > nodes.length*.8 ? .3 : 1;
+  for(let i=0;i<pre;i++){ tick(); st.alpha = Math.max(.08, st.alpha*.985); }
   const css = () => { const s = getComputedStyle(document.documentElement); return k => s.getPropertyValue(k).trim(); };
-  const size = () => { const r = cv.getBoundingClientRect(), dpr = devicePixelRatio||1; cv.width = r.width*dpr; cv.height = r.height*dpr; st.W=r.width; st.H=r.height; st.dpr=dpr; };
-  const fit = (only) => { const q = (arr,f) => { const v=[...arr].sort((a,b)=>a-b); return v[Math.max(0,Math.min(v.length-1,Math.round(f*(v.length-1))))]; }; const pts = only || nodes.filter(p=>p.nb.size); const xs=pts.map(p=>p.x), ys=pts.map(p=>p.y); if(!xs.length) return; const lo = only ? 0 : .04, x0=q(xs,lo),x1=q(xs,1-lo),y0=q(ys,lo),y1=q(ys,1-lo);
-    const k = Math.min(st.W/((x1-x0)||1), st.H/((y1-y0)||1))*(only?.7:.9); st.view.k = Math.max(.15, Math.min(only?1.6:2, k)); st.view.x = st.W/2 - (x0+x1)/2*st.view.k; st.view.y = st.H/2 - (y0+y1)/2*st.view.k; };
-  const place = () => { if(S.gterm && idx.has("t:"+S.gterm)){ const i = idx.get("t:"+S.gterm); fit([nodes[i], ...[...nodes[i].nb].map(j=>nodes[j])]); } else fit(); };
+  const size = () => { const r = cv.getBoundingClientRect(), dpr = devicePixelRatio||1; cv.width = r.width*dpr; cv.height = r.height*dpr; st.W=r.width; st.H=r.height; st.dpr=dpr; st.dirty = true; };
+  const fit = (only) => { const q = (arr,f) => { const v=[...arr].sort((a,b)=>a-b); return v[Math.max(0,Math.min(v.length-1,Math.round(f*(v.length-1))))]; }; const pts = only || nodes; const xs=pts.map(p=>p.x), ys=pts.map(p=>p.y); if(!xs.length) return; const lo = only ? 0 : .03, x0=q(xs,lo),x1=q(xs,1-lo),y0=q(ys,lo),y1=q(ys,1-lo);
+    const k = Math.min(st.W/((x1-x0)||1), st.H/((y1-y0)||1))*(only?.7:.88); st.view.k = Math.max(.12, Math.min(only?1.6:2, k)); st.view.x = st.W/2 - (x0+x1)/2*st.view.k; st.view.y = st.H/2 - (y0+y1)/2*st.view.k; st.dirty = true; };
+  const place = () => { const f = S.gterm && idx.has("t:"+S.gterm) ? idx.get("t:"+S.gterm) : (S.gnote && idx.has("n:"+S.gnote) && nodes.length > 40 ? idx.get("n:"+S.gnote) : -1);
+    if(f >= 0) fit([nodes[f], ...[...nodes[f].nb].map(j=>nodes[j])]); else fit(); };
   size(); place();
   st.ro = new ResizeObserver(() => { size(); if(!st.touched) place(); }); st.ro.observe(cv);
-  const sel = () => S.gterm ? idx.get("t:"+S.gterm) ?? -1 : -1;
+  const sel = () => S.gterm ? idx.get("t:"+S.gterm) ?? -1 : (S.gnote ? idx.get("n:"+S.gnote) ?? -1 : -1);
+  const colorOf = (C, p) => p.type==="note" ? C("--g-note") : C("--g-"+(p.kind||"word"));
   const draw = () => {
     const C = css(), v = st.view; ctx.setTransform(st.dpr,0,0,st.dpr,0,0); ctx.clearRect(0,0,st.W,st.H);
     ctx.translate(v.x, v.y); ctx.scale(v.k, v.k);
     const focus = st.hover >= 0 ? st.hover : sel(); const near = focus >= 0 ? nodes[focus].nb : null;
     const on = i => focus < 0 || i === focus || near.has(i);
-    ctx.lineWidth = 1/v.k; const rs = Math.pow(Math.max(1, 1/v.k), .75);
-    for(const [i,j] of edges){ const hl = focus>=0 && (i===focus||j===focus); ctx.strokeStyle = hl ? C("--accent") : C("--line"); ctx.globalAlpha = focus<0 ? .9 : hl ? 1 : .25; ctx.beginPath(); ctx.moveTo(nodes[i].x,nodes[i].y); ctx.lineTo(nodes[j].x,nodes[j].y); ctx.stroke(); }
-    nodes.forEach((p,i) => { ctx.globalAlpha = on(i) ? 1 : .18; ctx.fillStyle = p.type==="term" ? C("--accent") : C("--mute"); if(p.type==="note" && i===focus) ctx.fillStyle = C("--ink");
-      ctx.beginPath(); ctx.arc(p.x,p.y,p.r*rs,0,7); ctx.fill(); });
+    let moving = false;
+    nodes.forEach((p,i) => { const t = on(i) ? 1 : .12; if(Math.abs(p.fa - t) > .01){ p.fa += (t - p.fa)*.22; moving = true; } else p.fa = t; });
+    const rs = Math.pow(Math.max(1, 1/v.k), .7);
+    ctx.lineWidth = 1/v.k;
+    const lc = C("--g-line"), ac = C("--accent");
+    for(const [i,j] of edges){ const hl = focus>=0 && (i===focus||j===focus); ctx.strokeStyle = hl ? ac : lc; ctx.globalAlpha = hl ? .95 : Math.min(nodes[i].fa, nodes[j].fa) * .8; ctx.lineWidth = (hl ? 1.6 : 1)/v.k; ctx.beginPath(); ctx.moveTo(nodes[i].x,nodes[i].y); ctx.lineTo(nodes[j].x,nodes[j].y); ctx.stroke(); }
+    nodes.forEach((p,i) => { ctx.globalAlpha = p.fa; ctx.fillStyle = i===focus && p.type==="note" ? ac : colorOf(C, p);
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.r*rs*(i===focus?1.25:1),0,7); ctx.fill(); });
+    // titres : comme dans Obsidian, ils apparaissent en zoomant (les gros points d'abord), et toujours autour du point survolé
     ctx.textAlign = "center"; ctx.textBaseline = "top";
-    nodes.forEach((p,i) => { const show = focus>=0 ? on(i) && (p.type==="term" || i===focus || v.k>.6 || nodes[focus].type==="term") : p.type==="term" ? p.rel >= (st.W<600 ? .4 : .3) - (v.k - .4)*.8 : v.k>1.3;
-      if(!show) return; ctx.globalAlpha = on(i) ? 1 : .15;
-      ctx.font = `${p.type==="term" ? 600 : 400} ${(p.type==="term" ? 11 + p.rel*6 : 10.5)/Math.min(v.k, 1.4)}px -apple-system,Helvetica,Arial,sans-serif`;
-      ctx.fillStyle = p.type==="term" ? C("--ink") : C("--mute"); ctx.fillText(p.label.length>34 ? p.label.slice(0,32)+"…" : p.label, p.x, p.y+p.r*rs+2/v.k); });
+    const small = st.W < 600;
+    nodes.forEach((p,i) => {
+      let t;
+      if(focus >= 0 && on(i)) t = 1;
+      else if(focus >= 0) t = 0;
+      else { const thr = (p.type==="term" ? (small ? 1.05 : .9) - p.rel*1.1 : (small ? 1.5 : 1.25) - p.rel*.6); t = Math.max(0, Math.min(1, (v.k - thr)/.3)); }
+      if(Math.abs(p.la - t) > .01){ p.la += (t - p.la)*.22; moving = true; } else p.la = t;
+      if(p.la < .03) return;
+      ctx.globalAlpha = p.la * (p.fa > .5 ? 1 : .3);
+      const fs = (p.type==="term" ? 11 + p.rel*7 : 10.5 + p.rel*2) / Math.min(Math.max(v.k,.5), 1.5);
+      ctx.font = `${p.type==="term" ? 600 : 400} ${fs}px -apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif`;
+      ctx.fillStyle = p.type==="term" ? C("--ink") : C("--mute"); if(i===focus) ctx.fillStyle = C("--ink");
+      ctx.fillText(p.label.length>36 ? p.label.slice(0,34)+"…" : p.label, p.x, p.y+p.r*rs+3/v.k); });
     ctx.globalAlpha = 1;
+    return moving;
   };
-  const loop = () => { if(st.alpha > .02 || st.drag){ tick(); st.alpha *= .985; } draw(); st.raf = requestAnimationFrame(loop); };
+  const loop = () => { let busy = false; if(st.alpha > .015 || st.drag){ tick(); st.alpha *= .985; busy = true; st.dirty = true; }
+    if(st.dirty){ st.dirty = draw(); } st.raf = requestAnimationFrame(loop); };
   loop();
   const world = (cx, cy) => [(cx - st.view.x)/st.view.k, (cy - st.view.y)/st.view.k];
-  const hit = (cx, cy) => { const [x,y] = world(cx,cy); let best=-1, bd=1e9; nodes.forEach((p,i)=>{ const d=Math.hypot(p.x-x,p.y-y); if(d < p.r*Math.pow(Math.max(1,1/st.view.k),.75)+8/st.view.k && d<bd){ bd=d; best=i; } }); return best; };
+  const hit = (cx, cy) => { const [x,y] = world(cx,cy); let bi=-1, bd=1e9; nodes.forEach((p,i)=>{ const d=Math.hypot(p.x-x,p.y-y); if(d < p.r*Math.pow(Math.max(1,1/st.view.k),.7)+8/st.view.k && d<bd){ bd=d; bi=i; } }); return bi; };
   const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX-r.left, e.clientY-r.top]; };
+  const zoomAt = (cx, cy, k) => { const k0 = st.view.k; k = Math.max(.1, Math.min(6, k)); st.view.x = cx-(cx-st.view.x)*k/k0; st.view.y = cy-(cy-st.view.y)*k/k0; st.view.k = k; st.dirty = true; };
+  st.zoom = d => { st.touched = true; if(!d){ st.touched = false; place(); return; } zoomAt(st.W/2, st.H/2, st.view.k * (d>0 ? 1.4 : 1/1.4)); };
   cv.addEventListener("pointerdown", e => { st.touched = true; cv.setPointerCapture(e.pointerId); const [cx,cy]=pos(e); st.ptrs.set(e.pointerId,[cx,cy]);
     if(st.ptrs.size===2){ st.drag=null; st.pan=null; const [a,b]=[...st.ptrs.values()]; st.pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1]), k:st.view.k, mx:(a[0]+b[0])/2, my:(a[1]+b[1])/2, vx:st.view.x, vy:st.view.y}; return; }
     const i = hit(cx,cy); st.down={cx,cy,i,moved:false};
-    if(i>=0){ st.drag = nodes[i]; st.alpha = Math.max(st.alpha,.3); } else st.pan = {cx,cy,x:st.view.x,y:st.view.y}; });
+    if(i>=0){ st.drag = nodes[i]; if(e.pointerType!=="mouse"){ st.hover = i; st.dirty = true; } } else st.pan = {cx,cy,x:st.view.x,y:st.view.y}; });
   cv.addEventListener("pointermove", e => { const [cx,cy]=pos(e);
     if(st.ptrs.has(e.pointerId)) st.ptrs.set(e.pointerId,[cx,cy]);
-    if(st.pinch && st.ptrs.size===2){ const [a,b]=[...st.ptrs.values()], d=Math.hypot(a[0]-b[0],a[1]-b[1]), k=Math.max(.1,Math.min(5,st.pinch.k*d/st.pinch.d)), P=st.pinch;
-      st.view.k=k; st.view.x=P.mx-(P.mx-P.vx)*k/P.k; st.view.y=P.my-(P.my-P.vy)*k/P.k; return; }
+    if(st.pinch && st.ptrs.size===2){ const [a,b]=[...st.ptrs.values()], d=Math.hypot(a[0]-b[0],a[1]-b[1]), k=Math.max(.1,Math.min(6,st.pinch.k*d/st.pinch.d)), P=st.pinch;
+      st.view.k=k; st.view.x=P.mx-(P.mx-P.vx)*k/P.k; st.view.y=P.my-(P.my-P.vy)*k/P.k; st.dirty = true; return; }
     if(st.down && Math.hypot(cx-st.down.cx, cy-st.down.cy) > 4) st.down.moved = true;
     if(st.drag && st.down && st.down.moved){ const [x,y]=world(cx,cy); st.drag.x=x; st.drag.y=y; st.alpha=Math.max(st.alpha,.25); return; }
-    if(st.pan){ st.view.x = st.pan.x + cx-st.pan.cx; st.view.y = st.pan.y + cy-st.pan.cy; return; }
-    if(e.pointerType==="mouse"){ const h=hit(cx,cy); if(h!==st.hover){ st.hover=h; cv.style.cursor = h>=0 ? "pointer" : "grab"; } } });
+    if(st.pan){ st.view.x = st.pan.x + cx-st.pan.cx; st.view.y = st.pan.y + cy-st.pan.cy; st.dirty = true; return; }
+    if(e.pointerType==="mouse"){ const h=hit(cx,cy); if(h!==st.hover){ st.hover=h; st.dirty = true; cv.style.cursor = h>=0 ? "pointer" : "grab"; } } });
   const up = e => { st.ptrs.delete(e.pointerId); if(st.ptrs.size<2) st.pinch=null;
-    const d = st.down; st.down=null; st.drag=null; st.pan=null; if(!d || d.moved || e.type==="pointercancel") return;
-    if(d.i<0){ if(S.gterm){ S.gterm=null; renderGPanel(); } return; }
+    const d = st.down; st.down=null; st.drag=null; st.pan=null; if(e.pointerType!=="mouse"){ st.hover = -1; st.dirty = true; }
+    if(!d || d.moved || e.type==="pointercancel") return;
+    if(d.i<0){ if(S.gterm){ S.gterm=null; renderGPanel(); st.dirty = true; } return; }
     const p = nodes[d.i]; if(p.type==="note"){ show({kind:"note", id:p.id}); return; }
-    S.gterm = S.gterm===p.term ? null : p.term; renderGPanel(); };
+    S.gterm = S.gterm===p.term ? null : p.term; renderGPanel(); st.dirty = true; };
   cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
-  cv.addEventListener("pointerleave", () => { if(st.hover>=0){ st.hover=-1; } });
-  cv.addEventListener("wheel", e => { e.preventDefault(); st.touched = true; const [cx,cy]=pos(e); const k0=st.view.k, k=Math.max(.1,Math.min(5,k0*Math.exp(-e.deltaY*(e.ctrlKey?.01:.0015))));
-    st.view.x = cx-(cx-st.view.x)*k/k0; st.view.y = cy-(cy-st.view.y)*k/k0; st.view.k=k; }, {passive:false});
-  st.focusTerm = () => { st.touched = false; place(); };
+  cv.addEventListener("pointerleave", () => { if(st.hover>=0){ st.hover=-1; st.dirty = true; } });
+  cv.addEventListener("wheel", e => { e.preventDefault(); st.touched = true; const [cx,cy]=pos(e); zoomAt(cx, cy, st.view.k*Math.exp(-e.deltaY*(e.ctrlKey?.01:.0015))); }, {passive:false});
+  st.focusTerm = () => { st.touched = false; place(); st.dirty = true; };
 }
-function openTerm(key){ S.gterm = key; if(S.main.kind==="graph"){ if(S.gview==="cloud") renderCloud(curData()); renderGPanel(); GS && GS.focusTerm && GS.focusTerm(key); } else { S.gscope = "notes"; show({kind:"graph"}); } }
+function openTerm(key){ S.gterm = key; if(S.main.kind==="graph"){ if(S.gview==="cloud") renderCloud(curData()); renderGPanel(); GS && GS.focusTerm && GS.focusTerm(key); } else { S.gscope = "notes"; S.gnote = null; show({kind:"graph"}); } }
+function openLocalGraph(id){ commit(); S.gscope = "notes"; S.gview = "graph"; S.gnote = id; S.gterm = null; GF.q = ""; show({kind:"graph"}); }
 
 $("#bar").addEventListener("click", e => {
   const b = e.target.closest("[data-act]"); if(!b) return; const a = b.dataset.act;
@@ -552,6 +658,11 @@ $("#page").addEventListener("click", e => {
   const tm = e.target.closest("[data-term]"); if(tm){ openTerm(tm.dataset.term); return; }
   const gv = e.target.closest("[data-gview]"); if(gv){ S.gview = gv.dataset.gview; renderGraph(); return; }
   const gsc = e.target.closest("[data-gscope]"); if(gsc){ if(S.gscope!==gsc.dataset.gscope){ S.gscope = gsc.dataset.gscope; S.gterm = null; } renderGraph(); return; }
+  const gf = e.target.closest("[data-gf]"); if(gf){ const k=gf.dataset.gf; GF[k] = k==="orph" ? !GF.orph : GF[k]===false; saveGF(); renderGraph(); return; }
+  const gz = e.target.closest("[data-gz]"); if(gz){ GS && GS.zoom && GS.zoom(+gz.dataset.gz); return; }
+  const ga = e.target.closest("[data-act]")?.dataset.act;
+  if(ga==="lgraph"){ openLocalGraph(S.main.id); return; }
+  if(ga==="glocalx"){ S.gnote = null; renderGraph(); return; }
   const tr = e.target.closest("[data-ti]");
   if(tr){ const i=+tr.dataset.ti, a=e.target.closest("[data-act]")?.dataset.act, l=parseTodos(todoNote().body), t=l.find(x=>x.i===i); if(!t) return;
     if(a==="toggle"){ t.done=!t.done; setTodos(l); renderMain(); }
