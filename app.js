@@ -478,7 +478,7 @@ function notesModel(g){
   const nodes = [], edges = [];
   g.docs.forEach(d => nodes.push({key:"n:"+d.id, type:"note", id:d.id, label:d.title}));
   g.terms.forEach(t => nodes.push({key:"t:"+t.key, type:"term", term:t.key, label:t.label, kind:t.kind, w:t.ids.size}));
-  g.terms.forEach(t => t.ids.forEach(id => edges.push(["n:"+id, "t:"+t.key, 55])));
+  g.terms.forEach(t => t.ids.forEach(id => edges.push(["n:"+id, "t:"+t.key, 70])));
   g.links.forEach(([a,b]) => edges.push(["n:"+a, "n:"+b, 70]));
   return {nodes, edges};
 }
@@ -562,7 +562,7 @@ function startGraph(model){
   const st = GS = {nodes, edges, view:{x:0,y:0,k:1}, alpha:1, hover:-1, drag:null, raf:0, ptrs:new Map(), dirty:true};
   const tick = () => {
     const n = nodes.length, a = st.alpha;
-    for(let i=0;i<n;i++){ const p=nodes[i]; for(let j=i+1;j<n;j++){ const q=nodes[j]; let dx=p.x-q.x, dy=p.y-q.y, d2=dx*dx+dy*dy||.01; if(d2>360000) continue; const f=1600*a/d2; dx*=f; dy*=f; p.vx+=dx; p.vy+=dy; q.vx-=dx; q.vy-=dy; } }
+    for(let i=0;i<n;i++){ const p=nodes[i]; for(let j=i+1;j<n;j++){ const q=nodes[j]; let dx=p.x-q.x, dy=p.y-q.y, d2=dx*dx+dy*dy||.01; if(d2>360000) continue; const f=2600*a/d2; dx*=f; dy*=f; p.vx+=dx; p.vy+=dy; q.vx-=dx; q.vy-=dy; } }
     for(const [i,j,len] of edges){ const p=nodes[i], q=nodes[j]; const dx=q.x-p.x, dy=q.y-p.y, d=Math.sqrt(dx*dx+dy*dy)||.01, f=(d-len)/d*.05*a; p.vx+=dx*f; p.vy+=dy*f; q.vx-=dx*f; q.vy-=dy*f; }
     for(const p of nodes){ p.vx -= p.x*.006*a; p.vy -= p.y*.006*a; if(p===st.drag) { p.vx=p.vy=0; continue; } p.vx*=.6; p.vy*=.6; p.x+=p.vx; p.y+=p.vy; }
   };
@@ -598,11 +598,11 @@ function startGraph(model){
       let t;
       if(focus >= 0 && on(i)) t = 1;
       else if(focus >= 0) t = 0;
-      else { const thr = (p.type==="term" ? (small ? 1.05 : .9) - p.rel*1.1 : (small ? 1.5 : 1.25) - p.rel*.6); t = Math.max(0, Math.min(1, (v.k - thr)/.3)); }
+      else { const thr = (p.type==="term" ? (small ? .85 : .7) - p.rel*1.5 : (small ? 1.4 : 1.1) - p.rel*.8); t = Math.max(0, Math.min(1, (v.k - thr)/.3)); }
       if(Math.abs(p.la - t) > .01){ p.la += (t - p.la)*.22; moving = true; } else p.la = t;
       if(p.la < .03) return;
       ctx.globalAlpha = p.la * (p.fa > .5 ? 1 : .3);
-      const fs = (p.type==="term" ? 11 + p.rel*7 : 10.5 + p.rel*2) / Math.min(Math.max(v.k,.5), 1.5);
+      const fs = (p.type==="term" ? 11 + p.rel*7 : 10.5 + p.rel*2) / Math.min(Math.max(v.k,.22), 1.5);
       ctx.font = `${p.type==="term" ? 600 : 400} ${fs}px -apple-system,BlinkMacSystemFont,Helvetica,Arial,sans-serif`;
       ctx.fillStyle = p.type==="term" ? C("--ink") : C("--mute"); if(i===focus) ctx.fillStyle = C("--ink");
       ctx.fillText(p.label.length>36 ? p.label.slice(0,34)+"…" : p.label, p.x, p.y+p.r*rs+3/v.k); });
