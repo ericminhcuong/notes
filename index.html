@@ -65,6 +65,15 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;padding-top:env
 .tw #text::selection{background:rgba(138,74,250,.28)}
 .hl .u{color:var(--accent);text-decoration:underline;text-decoration-color:rgba(138,74,250,.45);text-underline-offset:2px}
 .hl .wl,.hl .tg{color:var(--accent)}
+.hl .cb{color:var(--accent);font-weight:700}
+.hl .done{color:var(--mute);text-decoration:line-through}
+.hl .im{color:var(--mute);background:rgba(138,74,250,.08);border-radius:4px}
+.gal{display:flex;flex-direction:column;gap:12px;margin-top:6px}
+.gal:empty{display:none}
+.gal img{max-width:min(100%,520px);max-height:420px;object-fit:contain;border-radius:10px;cursor:zoom-in;align-self:flex-start}
+.gal img.big{max-width:100%;max-height:none;cursor:zoom-out}
+.trow{display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--line)}
+.trow .tx{flex:1;min-width:0} .trow .t{font-weight:600} .trow .s{color:var(--mute);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hl{position:absolute;inset:0;z-index:0;pointer-events:none;color:var(--ink);font-size:16px;line-height:1.6;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;padding:0;margin:0}
 .hl mark{color:inherit;background:rgba(255,204,0,.45);border-radius:3px}
 .hl mark.cur{background:rgba(255,170,0,.75)}
@@ -161,6 +170,7 @@ details summary{cursor:pointer;color:var(--mute);font-size:13px;margin:18px 0 6p
   </main>
 </div>
 <input type="file" id="fileIn" accept=".json,application/json" hidden>
+<input type="file" id="imgIn" accept="image/*" multiple hidden>
 <div class="toast" id="toast"></div>
 <script src="app.js"></script>
 </body>

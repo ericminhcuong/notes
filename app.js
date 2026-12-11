@@ -32,6 +32,30 @@ const S = { notes:{}, q:"", main:{kind:"note", id:null}, showAll:60, archive:nul
 let FOLD = {pinned:false, notes:false}; try{ Object.assign(FOLD, JSON.parse(localStorage.getItem("mn.fold")||"{}")); }catch(e){}
 const live = () => Object.values(S.notes).filter(n => !n.deleted);
 const plainNotes = () => live().filter(n => n.kind === "note" && !n._new);
+/* photos : réduites (1400 px, JPEG) pour rester légères, gardées sur l'appareil et dans le Drive */
+async function shrinkImage(file){
+  const url = URL.createObjectURL(file);
+  try{ const im = await new Promise((ok,ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = url; });
+    const k = Math.min(1, 1400 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement("canvas");
+    c.width = Math.round(im.naturalWidth*k); c.height = Math.round(im.naturalHeight*k);
+    const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0,0,c.width,c.height); g.drawImage(im, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", .8);
+  } finally { URL.revokeObjectURL(url); }
+}
+async function addImages(files){
+  const t = $("#text"), n = S.notes[S.main.id]; if(!t || t.readOnly || !n || n.kind!=="note") return;
+  let ins = "";
+  for(const f of files){ if(!/^image\//.test(f.type)) continue;
+    try{ const data = await shrinkImage(f); const im = {id:uid("img"), kind:"img", title:"Photo", body:data, pinned:false, created:Date.now(), updated:Date.now()}; await save(im); ins += `\n![photo](img:${im.id})\n`; }
+    catch(_){ toast("Photo illisible"); } }
+  if(!ins) return;
+  const p = t.selectionEnd ?? t.value.length; t.setRangeText(ins, p, p, "end"); t.dispatchEvent(new Event("input")); commit(); renderGallery();
+}
+function renderGallery(){
+  const g = $("#gal"), t = $("#text"); if(!g || !t) return;
+  const ids = [...t.value.matchAll(/!\[[^\]]*\]\(img:([\w-]+)\)/g)].map(m=>m[1]);
+  g.innerHTML = ids.map(id => { const im = S.notes[id]; return im && !im.deleted ? `<img src="${esc(im.body)}" alt="" loading="lazy">` : ""; }).join("");
+}
 function special(kind, title){
   let n = live().find(x => x.kind === kind);
   if(!n){ n = {id:kind, kind, title, body:"", pinned:false, created:Date.now(), updated:Date.now(), dirty:false}; S.notes[n.id] = n; dbPut(n); }
@@ -46,7 +70,7 @@ function fmtShort(ms){ if(!ms) return ""; const d=new Date(ms), n=new Date();
   return d.toLocaleDateString("fr-FR",{day:"2-digit",month:"2-digit",year:"2-digit"}); }
 const fmtLong = ms => ms ? new Date(ms).toLocaleDateString("fr-FR",{day:"numeric",month:"long",year:"numeric"})+" à "+new Date(ms).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"}) : "";
 const fullText = n => (n.title||"") + (n.body ? "\n" + n.body : "");
-const snippet = n => (n.body||"").replace(/^---\n[\s\S]*?\n---\n?/,"").replace(/[#*>\[\]_`-]/g," ").replace(/\s+/g," ").trim().slice(0,90);
+const snippet = n => (n.body||"").replace(/!\[[^\]]*\]\(img:[\w-]+\)/g," Photo ").replace(/^---\n[\s\S]*?\n---\n?/,"").replace(/[#*>\[\]_`-]/g," ").replace(/\s+/g," ").trim().slice(0,90);
 const setPane = p => $("#app").dataset.pane = p;
 
 /* ===== À faire : une note-liste « - [ ] … » ===== */
@@ -85,6 +109,7 @@ function renderSide(){
     else if(!S.archive){ h += `<div class="more">Recherche dans l'archive Evernote…</div>`; if(!S._archLoading){ S._archLoading = true; loadArchive().then(() => { S._archLoading = false; if(S.q.trim()) renderSide(); }); } }
   } else {
     h += `<button class="item row ${S.main.kind==="archive"?"on":""}" data-go="archive">Archive Evernote <span class="n">${S.archCount||""}</span></button>`;
+    if(S.trash && S.trash.length) h += `<button class="item row ${S.main.kind==="trash"?"on":""}" data-go="trash">Supprimées récemment <span class="n">${S.trash.length}</span></button>`;
   }
   $("#side").innerHTML = h;
 }
@@ -105,6 +130,7 @@ const ico = {
   pinOff:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 3h6l-1 6 4 4H6l4-4z"/></svg>`,
   pinOn:`<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent)"><path d="M12 17v5"/><path d="M9 3h6l-1 6 4 4H6l4-4z"/></svg>`,
   trash:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>`,
+  photo:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="9" cy="11" r="2"/><path d="M21 17l-5-5-9 8"/></svg>`,
   neu:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
 };
 
@@ -122,9 +148,12 @@ function findAll(text, q){
 let HIT = {list:[], cur:0};
 /* liens dans le texte : adresses web, e-mails, [[notes]] et #tags deviennent cliquables */
 const RX_SPAN = /(\bhttps?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}»]|\bwww\.[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}»])|([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})|(\[\[[^\]\n]+\]\])|((?:^|(?<=[\s(]))#[\p{L}\p{N}_\-/]*\p{L}[\p{L}\p{N}_\-/]*)/giu;
-function spansOf(text){ const out = []; for(const m of text.matchAll(RX_SPAN)){ const a = m.index, b = a + m[0].length;
-  out.push(m[1] ? {a, b, cls:"u", href: /^www\./i.test(m[1]) ? "https://"+m[1] : m[1]} : m[2] ? {a, b, cls:"u", href:"mailto:"+m[2]} : m[3] ? {a, b, cls:"wl", note:m[3].slice(2,-2)} : {a, b, cls:"tg", tag:m[4].slice(1)}); } return out; }
-const spanAt = (text, pos) => spansOf(text).find(s => pos >= s.a && pos < s.b && !(pos === s.a && s.cls !== "u")) || null;
+function spansOf(text){ const out = [];
+  for(const m of text.matchAll(/^[ \t]*[-*] (\[[ xX]\])(.*)$/gm)){ const a = m.index + m[0].indexOf("["); out.push({a, b:a+3, cls:"cb"}); if(/x/i.test(m[1][1]) && m[2]) out.push({a:a+3, b:a+3+m[2].length, cls:"done", bg:true}); }
+  for(const m of text.matchAll(/!\[[^\]\n]*\]\(img:[\w-]+\)/g)) out.push({a:m.index, b:m.index+m[0].length, cls:"im"});
+  for(const m of text.matchAll(RX_SPAN)){ const a = m.index, b = a + m[0].length; if(out.some(s => !s.bg && a < s.b && b > s.a)) continue;
+  out.push(m[1] ? {a, b, cls:"u", href: /^www\./i.test(m[1]) ? "https://"+m[1] : m[1]} : m[2] ? {a, b, cls:"u", href:"mailto:"+m[2]} : m[3] ? {a, b, cls:"wl", note:m[3].slice(2,-2)} : {a, b, cls:"tg", tag:m[4].slice(1)}); } return out.sort((x,y)=>x.a-y.a); }
+const spanAt = (text, pos) => spansOf(text).filter(s => !s.bg).find(s => pos >= s.a && (pos < s.b || (s.cls==="cb" && pos===s.b)) && !(pos === s.a && !["u","cb"].includes(s.cls))) || null;
 function followSpan(sp){
   if(sp.href){ window.open(sp.href, "_blank", "noopener"); $("#text")?.blur(); return; }
   if(sp.note){ const n = findByTitle(sp.note); if(n){ commit(); show({kind:"note", id:n.id}); } else toast(`Pas de note « ${sp.note.split("|")[0]} »`); return; }
@@ -136,13 +165,12 @@ function paintHL(){
   const t = $("#text"), hl = $("#hl"); if(!t || !hl) return;
   const v = t.value, sp = spansOf(v), hits = HIT.list || [];
   const cuts = new Set([0, v.length]); sp.forEach(s => { cuts.add(s.a); cuts.add(s.b); }); hits.forEach(([a,b]) => { cuts.add(a); cuts.add(b); });
-  const xs = [...cuts].sort((a,b)=>a-b); let h = "", si = 0;
+  const xs = [...cuts].sort((a,b)=>a-b); let h = "";
   for(let k=0; k<xs.length-1; k++){ const a = xs[k], b = xs[k+1]; if(a===b) continue;
-    while(si < sp.length && sp[si].b <= a) si++;
-    const s = sp[si] && sp[si].a <= a && b <= sp[si].b ? sp[si] : null;
+    const cls = sp.filter(s => s.a <= a && b <= s.b).map(s=>s.cls).join(" ");
     const hi = hits.findIndex(([x,y]) => x <= a && b <= y);
     let piece = esc(v.slice(a,b)); if(hi >= 0) piece = `<mark${hi===HIT.cur?' class="cur"':''}>${piece}</mark>`;
-    h += s ? `<span class="${s.cls}">${piece}</span>` : piece; }
+    h += cls ? `<span class="${cls}">${piece}</span>` : piece; }
   hl.innerHTML = h + "\n";
 }
 function markHits(jump){
@@ -171,12 +199,26 @@ document.addEventListener("click", e => { const b = e.target.closest("[data-hit]
   if(d) stepHit(d); else { const q=$("#q"); q.value=""; S.q=""; HIT={list:[],cur:0}; markHits(false); renderSide(); } });
 const backBtn = `<button class="back" data-act="back">‹ Notes</button>`;
 function show(m){ leaveNote(); S.main = m; renderMain(); renderSide(); setPane("main"); $(".page").scrollTop = 0; }
-function grow(t){ t.style.height="auto"; t.style.height=Math.max(t.scrollHeight, innerHeight*0.7)+"px"; }
+function grow(t){ const pic = /\]\(img:/.test(t.value); t.style.minHeight = pic ? "0" : ""; t.style.height="auto"; t.style.height=Math.max(t.scrollHeight, innerHeight*(pic?0.05:0.7))+"px"; }
 function editor(n, editable=true){
-  $("#page").innerHTML = `<div class="tw"><div class="hl" id="hl" aria-hidden="true"></div><textarea id="text" spellcheck="true" placeholder="Écris…" ${editable?"":"readonly"}>${esc(fullText(n))}</textarea></div><div class="links" id="links"></div>`;
+  $("#page").innerHTML = `<div class="tw"><div class="hl" id="hl" aria-hidden="true"></div><textarea id="text" spellcheck="true" placeholder="Écris…" ${editable?"":"readonly"}>${esc(fullText(n))}</textarea></div><div class="gal" id="gal"></div><div class="links" id="links"></div>`;
   const t = $("#text"); grow(t);
+  if(editable){
+    t.addEventListener("paste", e => { const fs = [...(e.clipboardData?.files||[])].filter(f=>/^image\//.test(f.type)); if(fs.length){ e.preventDefault(); addImages(fs); } });
+    t.addEventListener("drop", e => { const fs = [...(e.dataTransfer?.files||[])].filter(f=>/^image\//.test(f.type)); if(fs.length){ e.preventDefault(); addImages(fs); } });
+    t.addEventListener("keydown", e => {   // Entrée dans une liste à cocher : nouvelle case ; sur une case vide : fin de la liste
+      if(e.key!=="Enter" || e.shiftKey || e.isComposing || t.selectionStart!==t.selectionEnd) return;
+      const v = t.value, p = t.selectionStart, ls = v.lastIndexOf("\n", p-1)+1, line = v.slice(ls, p), m = line.match(/^(\s*)([-*]) \[[ xX]\] ?(.*)$/);
+      if(!m) return; e.preventDefault();
+      if(!m[3].trim()){ t.setRangeText("", ls, p, "end"); } else t.setRangeText(`\n${m[1]}${m[2]} [ ] `, p, p, "end");
+      t.dispatchEvent(new Event("input")); });
+  }
+  renderGallery();
   if(editable) t.addEventListener("input", () => { grow(t); dirty = true; scheduleCommit(); if(HIT.list.length) markHits(false); else paintSoon(); });
-  t.addEventListener("click", e => { if(e.altKey || t.selectionStart !== t.selectionEnd) return; const sp = spanAt(t.value, t.selectionStart); if(sp){ e.preventDefault(); followSpan(sp); } });
+  t.addEventListener("click", e => { if(e.altKey || t.selectionStart !== t.selectionEnd) return; const sp = spanAt(t.value, t.selectionStart); if(!sp) return;
+    if(sp.cls==="cb"){ if(t.readOnly) return; const done = /x/i.test(t.value[sp.a+1]); t.setRangeText(done ? "[ ]" : "[x]", sp.a, sp.b, "preserve"); t.setSelectionRange(sp.b+1, sp.b+1); t.dispatchEvent(new Event("input")); return; }
+    if(sp.cls==="im") return;
+    e.preventDefault(); followSpan(sp); });
   paintHL();
   renderLinks();
   HIT = {list:[], cur:0};
@@ -186,14 +228,14 @@ function renderMain(){
   const m = S.main, bar = $("#bar");
   if(m.kind!=="graph") stopGraph();
   $("#page").classList.toggle("wide", m.kind==="graph");
-  if(m.kind==="graph"){ renderGraph(); return; }
+  if(m.kind==="graph"){ renderGraph().catch(e => { $("#page").innerHTML = `<div class="empty">Le graphe n'a pas pu s'afficher. Tes notes ne sont pas touchées.</div>`; }); return; }
   if(m.kind==="note" || m.kind==="codes"){
     const n = S.notes[m.id]; if(!n || n.deleted){ newNote(); return; }
     const plain = n.kind==="note";
     bar.innerHTML = `${backBtn}
       ${plain?`<button class="icon" data-act="pin" title="${n.pinned?"Désépingler":"Épingler"}">${n.pinned?ico.pinOn:ico.pinOff}</button>`:""}
       <span class="when" id="when">${n._new?"":esc(fmtLong(n.updated))}</span>
-      ${plain?`<button class="icon" data-act="del" title="Supprimer">${ico.trash}</button>`:""}
+      ${plain?`<button class="icon" data-act="photo" title="Ajouter une photo">${ico.photo}</button><button class="icon" data-act="del" title="Supprimer">${ico.trash}</button>`:""}
       <button class="icon" data-act="new" title="Nouvelle note">${ico.neu}</button>`;
     editor(n);
     if(n._new) setTimeout(() => $("#text") && $("#text").focus(), 30);
@@ -205,6 +247,8 @@ function renderMain(){
       (open.length ? open.map(row).join("") : `<div class="empty">Rien à faire.</div>`) +
       (done.length ? `<details><summary>Fait (${done.length})</summary>${done.map(row).join("")}</details>` : "");
     $("#addTodo").addEventListener("keydown", e => { if(e.key==="Enter" && !e.isComposing){ const v=e.target.value.trim(); if(v){ const l=parseTodos(todoNote().body); l.unshift({text:v,done:false}); setTodos(l); renderMain(); $("#addTodo").focus(); } } });
+  } else if(m.kind==="trash"){
+    bar.innerHTML = `${backBtn}<span class="when"></span>`; renderTrash();
   } else if(m.kind==="archive"){
     bar.innerHTML = `${backBtn}<span class="when"></span>`; renderArchive();
   } else if(m.kind==="anote"){
@@ -226,7 +270,7 @@ function commit(){
   n.title = (i<0?v:v.slice(0,i)).trim().replace(/^#+\s*/,"").slice(0,120) || (n.kind==="codes"?"Codes":"");
   n.body = i<0 ? "" : v.slice(i+1); n.updated = Date.now(); delete n._new;
   save(n); const w=$("#when"); if(w) w.textContent = fmtLong(n.updated);
-  renderSide(); renderLinks();
+  renderSide(); renderLinks(); renderGallery();
 }
 function leaveNote(){
   if(!(S.main.kind==="note" || S.main.kind==="codes")) return;
@@ -250,10 +294,24 @@ function delNote(id){
   if(!n.title && !n.body && n._new){ delete S.notes[id]; if(isCur) newNote(); return; }
   const ids = visibleIds(), i = ids.indexOf(id), next = ids[i+1] || ids[i-1];
   lastDel = {...n}; delete lastDel._new;
+  if(n.title || (n.body||"").trim()) toTrash(n);
   if(n._new) delete S.notes[id]; else { n.deleted = true; n.updated = Date.now(); save(n); }
   if(isCur){ if(next && innerWidth > 520){ S.main = {kind:"note", id:next}; renderMain(); } else { S.main = {kind:"note", id:null}; newNote(); if(innerWidth <= 520) setPane("list"); } }
   renderSide(); if(isCur && next) focusItem(next);
   toast("Note supprimée", "Annuler", undoDel, 6000);
+}
+/* corbeille : une copie de chaque note supprimée reste 30 jours sur l'appareil */
+const TRASH_DAYS = 30;
+async function getTrash(){ if(!S.trash){ S.trash = ((await kvGet("trash").catch(()=>null)) || []).filter(x => Date.now() - x.at < TRASH_DAYS*864e5); } return S.trash; }
+async function toTrash(n){ const t = await getTrash(); t.unshift({id:n.id, title:n.title||"", body:n.body||"", pinned:!!n.pinned, created:n.created||Date.now(), at:Date.now()}); if(t.length > 300) t.length = 300; kvSet("trash", t).catch(()=>{}); renderSide(); }
+async function restoreTrash(i){ const t = await getTrash(), x = t[i]; if(!x) return; t.splice(i,1); kvSet("trash", t).catch(()=>{});
+  const ex = S.notes[x.id]; if(ex && !ex.deleted){ toast("Cette note est déjà là"); renderMain(); renderSide(); return; }
+  const n = {id: ex ? uid("n") : x.id, kind:"note", title:x.title, body:x.body, pinned:x.pinned, created:x.created, updated:Date.now()};
+  save(n); toast("Note rétablie"); show({kind:"note", id:n.id}); }
+async function dropTrash(i){ const t = await getTrash(); t.splice(i,1); kvSet("trash", t).catch(()=>{}); renderMain(); renderSide(); }
+async function renderTrash(){
+  const t = await getTrash(); if(S.main.kind!=="trash") return;
+  $("#page").innerHTML = `<h2>Supprimées récemment</h2><div class="hint" style="margin:-6px 0 10px">Gardées ${TRASH_DAYS} jours sur cet appareil.</div>` + (t.length ? t.map((x,i)=>`<div class="trow"><div class="tx"><div class="t">${esc(x.title||"Sans titre")}</div><div class="s">supprimée ${esc(fmtShort(x.at))} — ${esc((x.body||"").replace(/\s+/g," ").slice(0,90))}</div></div><button class="pill" data-trestore="${i}">Rétablir</button><button class="x" data-tdrop="${i}" aria-label="Effacer pour de bon">×</button></div>`).join("") : `<div class="empty">Aucune note supprimée.</div>`);
 }
 function undoDel(){
   const c = lastDel; if(!c) return; lastDel = null;
@@ -296,6 +354,8 @@ document.addEventListener("keydown", e => {
   if(mod && kl==="n" && (e.altKey || !e.shiftKey)){ e.preventDefault(); newNote(); setTimeout(()=>$("#text")?.focus(), 30); return; }
   if(mod && kl==="g" && HIT.list.length){ e.preventDefault(); stepHit(e.shiftKey?-1:1); return; }
   if(mod && kl==="f" && !e.shiftKey){ e.preventDefault(); const q=$("#q"); setPane("list"); q.focus(); q.select(); return; }
+  if(mod && kl==="l" && e.shiftKey && e.target.id==="text" && !e.target.readOnly){ e.preventDefault(); const t=e.target, v=t.value, p=t.selectionStart, ls=v.lastIndexOf("\n",p-1)+1, m=v.slice(ls).match(/^(\s*)([-*] \[[ xX]\] )?/);
+    if(m[2]) t.setRangeText("", ls+m[1].length, ls+m[0].length, "end"); else t.setRangeText("- [ ] ", ls+m[1].length, ls+m[1].length, "end"); t.dispatchEvent(new Event("input")); return; }
   if(mod && kl==="p" && e.shiftKey){ if(S.main.kind==="note" && S.main.id){ e.preventDefault(); commit(); pinNote(S.main.id); } return; }
   if(mod && kl==="d" && !inField){ if(S.main.kind==="note" && S.main.id){ e.preventDefault(); dupNote(S.main.id); } return; }
   if(mod && kl==="z" && !e.shiftKey && !inField && lastDel){ e.preventDefault(); undoDel(); return; }
@@ -321,7 +381,7 @@ const STOP = new Set(("aussi autre autres avant avec avez avoir avons bien cela 
 const fold = w => w.toLowerCase().replace(/’/g,"'").normalize("NFD").replace(/[̀-ͯ]/g,"");
 const PART = new Set(["de","du","des","la","le","d'","van","von","di","da","del","y"]);
 const isCap = w => /^\p{Lu}/u.test(w);
-const cleanRaw = s => s.replace(/https?:\/\/\S+|www\.\S+|\S+@\S+\.\S+/g," ").replace(/!\[\[[^\]]*\]\]/g," ");
+const cleanRaw = s => s.replace(/!\[[^\]]*\]\(img:[\w-]+\)/g," ").replace(/https?:\/\/\S+|www\.\S+|\S+@\S+\.\S+/g," ").replace(/!\[\[[^\]]*\]\]/g," ");
 /* découpe un texte : mots simples (avec la part de majuscules hors début de phrase) et noms de deux ou trois mots */
 function wordsOf(raw, withNames){
   const counts = new Map(), caps = new Map(), forms = new Map(), names = new Map(), nforms = new Map();
@@ -650,6 +710,7 @@ $("#bar").addEventListener("click", e => {
   if(a==="tograph"){ show({kind:"graph"}); return; }
   if(a==="pin"){ commit(); const n=S.notes[S.main.id]; if(!n || n._new){ toast("Écris d'abord quelque chose"); return; } n.pinned=!n.pinned; save(n); renderMain(); renderSide(); return; }
   if(a==="del"){ delNote(S.main.id); return; }
+  if(a==="photo"){ const n=S.notes[S.main.id], t=$("#text"); if(n && n._new && t && !t.value.trim()){ t.value = "Photo\n"; dirty = true; commit(); } $("#imgIn").click(); return; }
   if(a==="keep"){ const x=S.archive[S.main.idx]; const n={id:uid("n"), kind:"note", title:x.t||"", body:x.b||"", pinned:false, created:x.u||Date.now(), updated:Date.now()};
     save(n); toast("Copiée dans tes notes"); S.main={kind:"note", id:n.id}; renderMain(); renderSide(); }
 });
@@ -658,6 +719,9 @@ $("#page").addEventListener("click", e => {
   const tm = e.target.closest("[data-term]"); if(tm){ openTerm(tm.dataset.term); return; }
   const gv = e.target.closest("[data-gview]"); if(gv){ S.gview = gv.dataset.gview; renderGraph(); return; }
   const gsc = e.target.closest("[data-gscope]"); if(gsc){ if(S.gscope!==gsc.dataset.gscope){ S.gscope = gsc.dataset.gscope; S.gterm = null; } renderGraph(); return; }
+  const tre = e.target.closest("[data-trestore]"); if(tre){ restoreTrash(+tre.dataset.trestore); return; }
+  const trd = e.target.closest("[data-tdrop]"); if(trd){ dropTrash(+trd.dataset.tdrop); return; }
+  const im = e.target.closest(".gal img"); if(im){ im.classList.toggle("big"); return; }
   const gf = e.target.closest("[data-gf]"); if(gf){ const k=gf.dataset.gf; GF[k] = k==="orph" ? !GF.orph : GF[k]===false; saveGF(); renderGraph(); return; }
   const gz = e.target.closest("[data-gz]"); if(gz){ GS && GS.zoom && GS.zoom(+gz.dataset.gz); return; }
   const ga = e.target.closest("[data-act]")?.dataset.act;
@@ -699,6 +763,7 @@ async function renderArchive(){
 }
 
 /* ===== Import d'un fichier préparé (notes + codes + à faire + archive) ===== */
+$("#imgIn").addEventListener("change", e => { const fs = [...e.target.files]; e.target.value = ""; if(fs.length) addImages(fs); });
 $("#fileIn").addEventListener("change", async e => {
   const f = e.target.files[0]; e.target.value = ""; if(!f) return;
   status("Lecture du fichier…", "off");
@@ -732,14 +797,14 @@ async function call(op, data={}){
   return j;
 }
 const safeName = t => (t||"Sans titre").replace(/[\/\\:*?"<>|]/g," ").replace(/\s+/g," ").trim().slice(0,100) || "Sans titre";
-const fileName = n => n.kind==="codes" ? "Codes.md" : n.kind==="todo" ? "À faire.md" : safeName(n.title) + ".md";
+const fileName = n => n.kind==="codes" ? "Codes.md" : n.kind==="todo" ? "À faire.md" : n.kind==="img" ? "_photo " + n.id + ".md" : safeName(n.title) + ".md";
 const toItem = n => ({id:n.driveId||null, name:fileName(n), content: n.kind==="note" ? fullText(n) : (n.body||""), properties:{mnid:n.id, kind:n.kind, pinned:n.pinned?"1":"0", created:String(n.created||0)}});
 function fromDrive(f){
   const pr = f.properties||{}, text = f.content||"";
   const kind = pr.kind || (f.name==="Codes.md"?"codes":f.name==="À faire.md"?"todo":"note");
   const n = {id: pr.mnid || uid("n"), kind, pinned: pr.pinned==="1", created: +pr.created || Date.parse(f.modifiedTime), updated: Date.parse(f.modifiedTime), driveId:f.id, driveMod:f.modifiedTime, dirty:false};
   if(kind==="note"){ const i=text.indexOf("\n"); n.title=(i<0?text:text.slice(0,i)).trim().replace(/^#+\s*/,"") || f.name.replace(/\.md$/,""); n.body=i<0?"":text.slice(i+1); }
-  else { n.title = kind==="codes"?"Codes":"À faire"; n.body = text; }
+  else { n.title = kind==="codes"?"Codes":kind==="img"?"Photo":"À faire"; n.body = text; }
   return n;
 }
 /* L'archive Evernote : un seul fichier sur le Drive, chargé une fois par appareil */
@@ -851,6 +916,7 @@ function toast(t, action, fn, ms){ const el=$("#toast"); el.textContent=t;
       <button class="pill" id="wNew">Commencer une note</button><br><br><span id="wStatus"></span></div>`;
     $("#wNew").onclick=()=>newNote(); setStatus();
   }
+  setTimeout(() => getTrash().then(t => { if(t.length) renderSide(); kvSet("trash", t).catch(()=>{}); }).catch(()=>{}), 800);
   try{ navigator.storage?.persist?.(); }catch(_){}            // demander au navigateur de ne jamais effacer les notes
   if(linked() && navigator.onLine) syncSoon(300);
   addEventListener("visibilitychange", () => { if(document.visibilityState==="visible") syncSoon(300); });
