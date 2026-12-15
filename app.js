@@ -124,6 +124,8 @@ $("#side").addEventListener("click", e => {
   const ar = e.target.closest("[data-aid]"); if(ar){ show({kind:"anote", idx:+ar.dataset.aid}); return; }
 });
 $("#newBtn").onclick = () => newNote();
+$("#status").style.cursor = "pointer"; $("#status").title = "Voir l'état";
+$("#status").addEventListener("click", () => show({kind:"etat"}));
 
 /* ===== Page de droite ===== */
 const ico = {
@@ -247,6 +249,8 @@ function renderMain(){
       (open.length ? open.map(row).join("") : `<div class="empty">Rien à faire.</div>`) +
       (done.length ? `<details><summary>Fait (${done.length})</summary>${done.map(row).join("")}</details>` : "");
     $("#addTodo").addEventListener("keydown", e => { if(e.key==="Enter" && !e.isComposing){ const v=e.target.value.trim(); if(v){ const l=parseTodos(todoNote().body); l.unshift({text:v,done:false}); setTodos(l); renderMain(); $("#addTodo").focus(); } } });
+  } else if(m.kind==="etat"){
+    bar.innerHTML = `${backBtn}<span class="when"></span>`; renderEtat();
   } else if(m.kind==="trash"){
     bar.innerHTML = `${backBtn}<span class="when"></span>`; renderTrash();
   } else if(m.kind==="archive"){
@@ -734,6 +738,8 @@ $("#page").addEventListener("click", e => {
     return; }
   const a = e.target.closest("[data-act]")?.dataset.act;
   if(a==="import"){ $("#fileIn").click(); return; }
+  if(a==="syncnow"){ syncErr=""; sync().then(() => S.main.kind==="etat" && renderEtat()); renderEtat(); return; }
+  if(a==="repair"){ forceFull = true; syncing = false; localStorage.removeItem("mn.archTry"); toast("Réparation : je reprends tout du Drive…", null, null, 4000); sync().then(() => { if(S.main.kind==="etat") renderEtat(); renderSide(); toast(syncErr ? "Pas réussi : " + syncErrMsg : "Réparé : tout est repris du Drive"); }); return; }
   if(a==="amore"){ S.archShow += 300; renderArchive(); return; }
   const af = e.target.closest("[data-afolder]"); if(af){ S.afolder=af.dataset.afolder; S.archShow=150; renderArchive(); return; }
   const ar = e.target.closest("[data-aid]"); if(ar){ S.main={kind:"anote", idx:+ar.dataset.aid, from:S.main.kind==="graph"?"graph":null}; renderMain(); $(".page").scrollTop=0; }
@@ -782,6 +788,7 @@ $("#fileIn").addEventListener("change", async e => {
 });
 
 /* ===== Synchronisation Google Drive (via le relais Apps Script : jamais de reconnexion) ===== */
+let archErr = "", syncStart = 0, forceFull = false;
 let syncErrMsg = "", syncing = false, syncT = null, lastSync = 0, syncErr = "";
 (function readKey(){                       // lien d'installation : …/notes/#cle=XXXX (une fois par appareil)
   const m = location.hash.match(/cle=([\w-]+)/);
@@ -790,7 +797,9 @@ let syncErrMsg = "", syncing = false, syncT = null, lastSync = 0, syncErr = "";
 const relayKey = () => localStorage.getItem("mn.key") || "";
 const linked = () => !!(CONFIG.API && relayKey());
 async function call(op, data={}){
-  const r = await fetch(CONFIG.API, {method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({...data, op, key:relayKey()})});
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), op.startsWith("archive") ? 120000 : 45000);
+  let r; try{ r = await fetch(CONFIG.API, {method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({...data, op, key:relayKey()}), signal:ctl.signal}); }
+  catch(e){ throw new Error(e.name==="AbortError" ? "délai dépassé" : "réseau"); } finally { clearTimeout(tm); }
   if(!r.ok) throw new Error("http "+r.status);
   const j = await r.json();
   if(j.error) throw new Error(j.error);
@@ -824,13 +833,15 @@ async function syncArchive(remote){
   if(r.modifiedTime) await kvSet("archMod", r.modifiedTime);
 }
 async function sync(){
+  if(syncing && Date.now() - syncStart > 180e3) syncing = false;
   if(syncing || !navigator.onLine || !linked()){ setStatus(); return; }
-  syncing = true; setStatus();
+  syncing = true; syncStart = Date.now(); setStatus();
   try{
     // une fois : renvoyer toutes les notes pour que le relais connaisse leurs réglages (épinglée, type…)
     if(!(await kvGet("relay1"))){ Object.values(S.notes).forEach(n => { if(n.driveId && !n.deleted) n.dirty = true; }); await kvSet("relay1", 1); }
     // 1. ce qui a changé dans le Drive
-    const known = {}; Object.values(S.notes).forEach(n => { if(n.driveId && n.driveMod) known[n.driveId] = n.driveMod; });
+    const known = {}; if(!forceFull) Object.values(S.notes).forEach(n => { if(n.driveId && n.driveMod) known[n.driveId] = n.driveMod; });
+    if(forceFull) Object.values(S.notes).forEach(n => { if(!n.dirty) n.driveMod = null; });
     const res = await call("pull", {known});
     const ids = new Set(res.ids||[]);
     const byDrive = {}; Object.values(S.notes).forEach(n => { if(n.driveId) byDrive[n.driveId]=n; });
@@ -870,8 +881,8 @@ async function sync(){
         if(n.deleted){ delete S.notes[n.id]; await dbDel(n.id); }
         else { n.driveId = x.id; n.driveMod = x.modifiedTime; n.dirty = false; const c={...n}; delete c._new; await dbPut(c); } }
     }
-    await syncArchive(res.archive);
-    lastSync = Date.now(); syncErr = ""; syncErrMsg = "";
+    if(Date.now() - (+localStorage.getItem("mn.archTry")||0) > 3600e3){ try{ localStorage.setItem("mn.archTry", String(Date.now())); await syncArchive(res.archive); localStorage.removeItem("mn.archTry"); }catch(e){ archErr = e.message; } }
+    lastSync = Date.now(); syncErr = ""; syncErrMsg = ""; forceFull = false; try{ localStorage.setItem("mn.lastSync", String(lastSync)); }catch(_){}
     if(changed.length && S.main.kind==="welcome"){ newNote(); renderSide(); if(innerWidth<=520) setPane("list"); }
     else if(changed.length){ renderSide(); if(!(S.main.kind==="note"&&dirty)) { const cur=S.notes[S.main.id]; if(S.main.kind!=="note" || (cur && !cur._new && document.activeElement?.id!=="text")) renderMain(); } }
   }catch(e){ syncErr = e.message==="key" ? "key" : "net"; syncErrMsg = e.message; }
@@ -883,6 +894,21 @@ setInterval(() => sync(), 60000);
 addEventListener("online", () => { setStatus(); syncSoon(500); });
 addEventListener("offline", () => setStatus());
 
+/* ===== Page État : ce qui se passe, et réparer ===== */
+const APPV = "23";
+function renderEtat(){
+  const all = Object.values(S.notes), pend = all.filter(n => n.dirty && !n._new).length, ls = +localStorage.getItem("mn.lastSync") || lastSync;
+  const row = (k,v) => `<div class="trow"><div class="tx"><div class="s">${k}</div><div class="t">${v}</div></div></div>`;
+  $("#page").innerHTML = `<h2>État</h2>` +
+    row("Version de l'app", APPV) +
+    row("Relié au Drive", linked() ? "oui" : "non — touche « Relier au Drive » en bas") +
+    row("Réseau", navigator.onLine ? "oui" : "non (tout marche quand même, ça partira plus tard)") +
+    row("Notes sur cet appareil", plainNotes().length + (pend ? ` · ${pend} à envoyer` : " · rien en attente")) +
+    row("Dernière synchro réussie", ls ? fmtLong(ls) : "jamais sur cet appareil") +
+    row("Dernière erreur", esc(syncErrMsg || "aucune") + (archErr ? " · archive : " + esc(archErr) : "")) +
+    `<div class="hint"><button class="pill primary" data-act="syncnow">Synchroniser maintenant</button> <button class="pill" data-act="repair">Réparer (tout reprendre du Drive)</button></div>
+     <div class="hint">« Réparer » redemande toutes les notes au Drive. Ce que tu as écrit ici et qui n'est pas encore parti est gardé et envoyé.</div>`;
+}
 /* ===== Ligne d'état ===== */
 function status(txt, cls){ $("#dot").className = "dot " + (cls||""); $("#status").textContent = txt; const w=$("#wStatus"); if(w) w.textContent = "État : " + txt + (syncErrMsg?" · "+syncErrMsg:""); }
 function setStatus(){
@@ -920,6 +946,10 @@ function toast(t, action, fn, ms){ const el=$("#toast"); el.textContent=t;
   try{ navigator.storage?.persist?.(); }catch(_){}            // demander au navigateur de ne jamais effacer les notes
   if(linked() && navigator.onLine) syncSoon(300);
   addEventListener("visibilitychange", () => { if(document.visibilityState==="visible") syncSoon(300); });
-  if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+  if("serviceWorker" in navigator){
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener("controllerchange", () => { if(had && !window._mnReloaded){ window._mnReloaded = true; commit(); setTimeout(() => location.reload(), 300); } });
+    navigator.serviceWorker.register("sw.js").then(r => r.update && r.update()).catch(()=>{});
+  }
 })();
 })();
