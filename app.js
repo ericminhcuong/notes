@@ -151,6 +151,7 @@ let HIT = {list:[], cur:0};
 /* liens dans le texte : adresses web, e-mails, [[notes]] et #tags deviennent cliquables */
 const RX_SPAN = /(\bhttps?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}»]|\bwww\.[^\s<>"'`]+[^\s<>"'`.,;:!?)\]}»])|([\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,})|(\[\[[^\]\n]+\]\])|((?:^|(?<=[\s(]))#[\p{L}\p{N}_\-/]*\p{L}[\p{L}\p{N}_\-/]*)/giu;
 function spansOf(text){ const out = [];
+  { const e = text.indexOf("\n"); const b = e < 0 ? text.length : e; if(b > 0) out.push({a:0, b, cls:"ti", bg:true}); }
   for(const m of text.matchAll(/^[ \t]*[-*] (\[[ xX]\])(.*)$/gm)){ const a = m.index + m[0].indexOf("["); out.push({a, b:a+3, cls:"cb"}); if(/x/i.test(m[1][1]) && m[2]) out.push({a:a+3, b:a+3+m[2].length, cls:"done", bg:true}); }
   for(const m of text.matchAll(/!\[[^\]\n]*\]\(img:[\w-]+\)/g)) out.push({a:m.index, b:m.index+m[0].length, cls:"im"});
   for(const m of text.matchAll(RX_SPAN)){ const a = m.index, b = a + m[0].length; if(out.some(s => !s.bg && a < s.b && b > s.a)) continue;
@@ -895,7 +896,7 @@ addEventListener("online", () => { setStatus(); syncSoon(500); });
 addEventListener("offline", () => setStatus());
 
 /* ===== Page État : ce qui se passe, et réparer ===== */
-const APPV = "23";
+const APPV = "24";
 function renderEtat(){
   const all = Object.values(S.notes), pend = all.filter(n => n.dirty && !n._new).length, ls = +localStorage.getItem("mn.lastSync") || lastSync;
   const row = (k,v) => `<div class="trow"><div class="tx"><div class="s">${k}</div><div class="t">${v}</div></div></div>`;

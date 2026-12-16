@@ -58,14 +58,14 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;padding-top:env
 .back{display:none;color:var(--accent);font-weight:500;padding:4px 6px}
 .page{flex:1;overflow:auto;-webkit-overflow-scrolling:touch}
 .page-in{max-width:760px;margin:0 auto;padding:4px 28px 120px}
-#text{width:100%;border:0;outline:none;resize:none;background:none;font-size:16px;line-height:1.6;min-height:70vh;padding:0;display:block}
+#text{width:100%;border:0;outline:none;resize:none;background:none;font-size:16px;line-height:1.6;min-height:70vh;padding:0;margin:0;display:block;-webkit-appearance:none;appearance:none;border-radius:0;letter-spacing:normal;text-indent:0;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;font-kerning:normal;text-rendering:auto}
 .tw{position:relative}
 .tw #text{position:relative;z-index:1;color:transparent;-webkit-text-fill-color:transparent;caret-color:var(--ink)}
 .tw #text::placeholder{color:var(--mute);-webkit-text-fill-color:var(--mute)}
 .tw #text::selection{background:rgba(138,74,250,.28)}
 .hl .u{color:var(--accent);text-decoration:underline;text-decoration-color:rgba(138,74,250,.45);text-underline-offset:2px}
 .hl .wl,.hl .tg{color:var(--accent)}
-.hl .cb{color:var(--accent);font-weight:700}
+.hl .cb{color:var(--accent);text-shadow:.35px 0 0 currentColor}
 .hl .done{color:var(--mute);text-decoration:line-through}
 .hl .im{color:var(--mute);background:rgba(138,74,250,.08);border-radius:4px}
 .gal{display:flex;flex-direction:column;gap:12px;margin-top:6px}
@@ -74,14 +74,14 @@ main{display:flex;flex-direction:column;min-height:0;min-width:0;padding-top:env
 .gal img.big{max-width:100%;max-height:none;cursor:zoom-out}
 .trow{display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--line)}
 .trow .tx{flex:1;min-width:0} .trow .t{font-weight:600} .trow .s{color:var(--mute);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hl{position:absolute;inset:0;z-index:0;pointer-events:none;color:var(--ink);font-size:16px;line-height:1.6;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;padding:0;margin:0}
+.hl{position:absolute;inset:0;z-index:0;pointer-events:none;color:var(--ink);font-size:16px;line-height:1.6;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;padding:0;margin:0;letter-spacing:normal;text-indent:0;font-kerning:normal;text-rendering:auto}
 .hl mark{color:inherit;background:rgba(255,204,0,.45);border-radius:3px}
 .hl mark.cur{background:rgba(255,170,0,.75)}
 #hitbar{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:50;display:flex;align-items:center;gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 12px;box-shadow:0 4px 16px rgba(0,0,0,.12);font-size:13px;color:var(--mute)}
 #hitbar span{margin-right:6px;max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #hitbar button{width:30px;height:30px;border-radius:50%;color:var(--ink);font-size:15px}
 #hitbar button:hover{background:rgba(127,127,127,.15)}
-#text::first-line,.hl::first-line{font-size:24px;font-weight:700;line-height:1.5}
+.hl .ti{text-shadow:.4px 0 0 currentColor,-.4px 0 0 currentColor,0 0 .2px currentColor}
 .links{font-size:13px;color:var(--mute);margin-top:22px;border-top:1px solid var(--line);padding-top:10px}
 .links:empty{display:none}
 .lk{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:baseline;margin:6px 0}
