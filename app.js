@@ -783,7 +783,7 @@ $("#fileIn").addEventListener("change", async e => {
   if(d.todo){ const t = todoNote(); if(!t.body.trim()){ t.body = d.todo; t.updated = Date.now(); t.dirty = true; add.push(t); } }
   for(const n of add) S.notes[n.id] = n;
   await dbPutMany(add);
-  if(d.archive && d.archive.length){ S.archive = d.archive; S.archCount = d.archive.length; await kvSet("archive", d.archive); await kvSet("archMod", "local"); syncSoon(1000); }
+  if(d.archive && d.archive.length){ S.archive = d.archive; S.archCount = d.archive.length; await kvSet("archive", d.archive); kvSet("archCount", d.archive.length).catch(()=>{}); await kvSet("archMod", "local"); syncSoon(1000); }
   toast(`${add.length} notes ajoutées${d.archive?` · archive : ${d.archive.length}`:""}`);
   renderSide(); renderMain(); setStatus(); scheduleSync();
 });
@@ -824,7 +824,7 @@ async function syncArchive(remote){
   if(remote && mod !== "local"){
     status("Réception de l'archive Evernote…", "off");
     const r = await call("archive-get"); let a = null; try{ a = JSON.parse(r.content||"null"); }catch(_){}
-    if(Array.isArray(a)){ await kvSet("archive", a); await kvSet("archMod", r.modifiedTime); S.archive = null; S.archCount = a.length; renderSide(); if(S.main.kind==="archive") renderMain(); }
+    if(Array.isArray(a)){ await kvSet("archive", a); await kvSet("archMod", r.modifiedTime); kvSet("archCount", a.length).catch(()=>{}); S.archive = null; S.archCount = a.length; renderSide(); if(S.main.kind==="archive") renderMain(); }
     return;
   }
   const a = (await kvGet("archive")) || [];
@@ -896,7 +896,7 @@ addEventListener("online", () => { setStatus(); syncSoon(500); });
 addEventListener("offline", () => setStatus());
 
 /* ===== Page État : ce qui se passe, et réparer ===== */
-const APPV = "24";
+const APPV = "25";
 function renderEtat(){
   const all = Object.values(S.notes), pend = all.filter(n => n.dirty && !n._new).length, ls = +localStorage.getItem("mn.lastSync") || lastSync;
   const row = (k,v) => `<div class="trow"><div class="tx"><div class="s">${k}</div><div class="t">${v}</div></div></div>`;
@@ -931,10 +931,15 @@ function toast(t, action, fn, ms){ const el=$("#toast"); el.textContent=t;
 
 /* ===== Démarrage ===== */
 (async () => {
-  try{ (await dbAll()).forEach(n => S.notes[n.id] = n); }catch(e){ toast("Stockage indisponible sur cet appareil"); }
-  S.archCount = ((await kvGet("archive").catch(()=>null)) || []).length;
+  // 1. page blanche tout de suite, avant de lire quoi que ce soit : on peut écrire dès l'ouverture
   newNote(); setStatus();
-  if(!plainNotes().length && !live().some(n=>n.kind!=="note")){
+  // 2. puis les notes de l'appareil (sans l'archive Evernote, lue seulement quand on l'ouvre)
+  try{ (await dbAll()).forEach(n => { if(!S.notes[n.id]) S.notes[n.id] = n; }); }catch(e){ toast("Stockage indisponible sur cet appareil"); }
+  S.archCount = (await kvGet("archCount").catch(()=>null)) || 0;
+  renderSide(); setStatus();
+  if(!S.archCount) setTimeout(() => kvGet("archive").then(a => { if(a && a.length){ S.archCount = a.length; kvSet("archCount", a.length).catch(()=>{}); renderSide(); } }).catch(()=>{}), 4000);
+  const typed = (($("#text")||{}).value || "").trim();
+  if(!typed && !plainNotes().length && !live().some(n=>n.kind!=="note")){
     S.main = {kind:"welcome"};
     $("#bar").innerHTML = `${backBtn}<span class="when"></span>`;
     $("#page").innerHTML = `<h2>Bienvenue</h2><div class="hint">Ton carnet est vide sur cet appareil.<br><br>
