@@ -74,9 +74,17 @@ const snippet = n => (n.body||"").replace(/!\[[^\]]*\]\(img:[\w-]+\)/g," Photo "
 const setPane = p => $("#app").dataset.pane = p;
 
 /* ===== À faire : une note-liste « - [ ] … » ===== */
-function parseTodos(body){ return (body||"").split("\n").map(l => l.match(/^\s*[-*] \[( |x|X)\] (.*)$/)).filter(Boolean).map((m,i)=>({i, done:m[1]!==" ", text:m[2]})); }
-function writeTodos(list){ const open=list.filter(t=>!t.done), done=list.filter(t=>t.done);
-  return open.map(t=>`- [ ] ${t.text}`).join("\n") + (done.length ? "\n\n## Fait\n" + done.map(t=>`- [x] ${t.text}`).join("\n") : "") + "\n"; }
+const RX_TODO = /^(\s*[-*] \[)( |x|X)(\] )(.*)$/;
+function parseTodos(body){ return (body||"").split("\n").map((l,ln) => { const m = l.match(RX_TODO); return m && {ln, done:m[2]!==" ", text:m[4]}; }).filter(Boolean).map((t,i)=>({...t, i})); }
+/* réécrit la note en gardant toutes ses lignes : seules les cases changent (cochée, texte, retirée) ; les nouvelles se placent avant la première case */
+function writeTodos(list, body){
+  const by = new Map(list.filter(t=>t.ln!=null).map(t=>[t.ln,t])), neu = list.filter(t=>t.ln==null).map(t=>`- [${t.done?"x":" "}] ${t.text}`), out = [];
+  let placed = !neu.length;
+  (body||"").split("\n").forEach((l,ln) => { const m = l.match(RX_TODO); if(!m){ out.push(l); return; }
+    if(!placed){ out.push(...neu); placed = true; }
+    const t = by.get(ln); if(t) out.push(m[1] + (t.done === (m[2]!==" ") ? m[2] : t.done?"x":" ") + m[3] + t.text); });
+  if(!placed){ if(out.length && out[out.length-1]==="") out.splice(out.length-1, 0, ...neu); else out.push(...neu, ""); }
+  return out.join("\n"); }
 function todoNote(){ return special("todo", "À faire"); }
 
 /* ===== Barre de côté ===== */
@@ -262,7 +270,7 @@ function renderMain(){
     editor({title:n.t, body:n.b}, false);
   }
 }
-function setTodos(list){ const n = todoNote(); n.body = writeTodos(list); n.updated = Date.now(); save(n); renderSide(); }
+function setTodos(list){ const n = todoNote(); n.body = writeTodos(list, n.body); n.updated = Date.now(); save(n); renderSide(); }
 
 /* écriture : la première ligne est le titre */
 let dirty = false, commitT = null;
@@ -281,7 +289,7 @@ function leaveNote(){
   if(!(S.main.kind==="note" || S.main.kind==="codes")) return;
   commit();
   const n = S.notes[S.main.id], t = $("#text");
-  if(n && n.kind==="note" && t && !t.value.trim()){ if(n._new){ delete S.notes[n.id]; } else { n.deleted = true; n.updated = Date.now(); save(n); } }
+  if(n && n.kind==="note" && t && !t.value.trim()){ if(n._new){ delete S.notes[n.id]; } else { if(n.title || (n.body||"").trim()) toTrash(n); n.deleted = true; n.updated = Date.now(); save(n); } }
 }
 function newNote(){
   leaveNote();
@@ -837,6 +845,7 @@ async function sync(){
   if(syncing && Date.now() - syncStart > 180e3) syncing = false;
   if(syncing || !navigator.onLine || !linked()){ setStatus(); return; }
   syncing = true; syncStart = Date.now(); setStatus();
+  let again = false;   // une note a changé pendant son envoi : on repasse juste après
   try{
     // une fois : renvoyer toutes les notes pour que le relais connaisse leurs réglages (épinglée, type…)
     if(!(await kvGet("relay1"))){ Object.values(S.notes).forEach(n => { if(n.driveId && !n.deleted) n.dirty = true; }); await kvSet("relay1", 1); }
@@ -877,10 +886,15 @@ async function sync(){
     for(let i=0; i<out.length; i+=25){
       const part = out.slice(i, i+25);
       if(out.length>25) status(`Envoi vers le Drive… ${i}/${out.length}`, "off");
-      const r = await call("push", {items: part.map(n => n.deleted ? {trash:true, id:n.driveId} : toItem(n))});
+      const items = part.map(n => n.deleted ? {trash:true, id:n.driveId} : toItem(n)), sent = items.map(x => JSON.stringify(x));
+      const r = await call("push", {items});
       for(let j=0; j<part.length; j++){ const n = part[j], x = (r.results||[])[j]; if(!x || !x.ok) continue;
-        if(n.deleted){ delete S.notes[n.id]; await dbDel(n.id); }
-        else { n.driveId = x.id; n.driveMod = x.modifiedTime; n.dirty = false; const c={...n}; delete c._new; await dbPut(c); } }
+        // on compare la note à ce qui est vraiment parti : écrite, supprimée ou rétablie pendant l'envoi, elle reste « à envoyer »
+        const was = !!items[j].trash, same = was === !!n.deleted && (was || JSON.stringify(toItem(n)) === sent[j]);
+        if(was && same){ delete S.notes[n.id]; await dbDel(n.id); continue; }
+        if(was){ n.driveId = null; n.driveMod = null; } else { n.driveId = x.id; n.driveMod = x.modifiedTime; }
+        if(same) n.dirty = false; else again = true;
+        const c={...n}; delete c._new; await dbPut(c); }
     }
     if(Date.now() - (+localStorage.getItem("mn.archTry")||0) > 3600e3){ try{ localStorage.setItem("mn.archTry", String(Date.now())); await syncArchive(res.archive); localStorage.removeItem("mn.archTry"); }catch(e){ archErr = e.message; } }
     lastSync = Date.now(); syncErr = ""; syncErrMsg = ""; forceFull = false; try{ localStorage.setItem("mn.lastSync", String(lastSync)); }catch(_){}
@@ -888,6 +902,7 @@ async function sync(){
     else if(changed.length){ renderSide(); if(!(S.main.kind==="note"&&dirty)) { const cur=S.notes[S.main.id]; if(S.main.kind!=="note" || (cur && !cur._new && document.activeElement?.id!=="text")) renderMain(); } }
   }catch(e){ syncErr = e.message==="key" ? "key" : "net"; syncErrMsg = e.message; }
   syncing = false; setStatus();
+  if(again) scheduleSync();
 }
 function scheduleSync(){ clearTimeout(syncT); syncT = setTimeout(sync, 3000); setStatus(); }
 function syncSoon(ms){ clearTimeout(syncT); syncT = setTimeout(sync, ms); }
@@ -896,7 +911,7 @@ addEventListener("online", () => { setStatus(); syncSoon(500); });
 addEventListener("offline", () => setStatus());
 
 /* ===== Page État : ce qui se passe, et réparer ===== */
-const APPV = "25";
+const APPV = "26";
 function renderEtat(){
   const all = Object.values(S.notes), pend = all.filter(n => n.dirty && !n._new).length, ls = +localStorage.getItem("mn.lastSync") || lastSync;
   const row = (k,v) => `<div class="trow"><div class="tx"><div class="s">${k}</div><div class="t">${v}</div></div></div>`;
